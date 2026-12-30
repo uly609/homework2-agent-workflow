@@ -3,7 +3,12 @@ from __future__ import annotations
 import ast
 import difflib
 import re
+import subprocess
+import sys
+import tempfile
+import time
 from pathlib import Path
+from typing import Any
 
 from app.code_agent import CodeAgentRequest, CodeReviewAgent
 from app.code_agent.memory import ConversationMemory
@@ -18,6 +23,7 @@ class ReviewAgent:
         self.agent = CodeReviewAgent(memory=memory)
 
     async def run(self, state: WorkflowState) -> None:
+        state.node_statuses["review_agent"] = "running"
         response = await self.agent.run(
             CodeAgentRequest(
                 task="review",
@@ -26,6 +32,7 @@ class ReviewAgent:
             )
         )
         state.review_runs.append(response)
+        state.node_statuses["review_agent"] = "passed"
         state.send(
             "review_agent",
             "workflow",
@@ -39,20 +46,23 @@ class ReviewAgent:
 
 
 class FixAgent:
-    """Applies safe, narrow, AST-verified fixes (PY002 bare except & PY007 standalone unused import)."""
+    """Proposes and applies safe, AST-verified patches (PY002 bare except & PY007 unused standalone import)."""
 
     _BARE_EXCEPT = re.compile(r"^(?P<indent>[ \t]*)except[ \t]*:(?P<tail>[ \t]*(?:#.*)?)$")
-    _SIMPLE_IMPORT = re.compile(r"^[ \t]*import[ \t]+[A-Za-z_][A-Za-z0-9_.]*(?:[ \t]+as[ \t]+[A-Za-z_][A-Za-z0-9_]*)?[ \t]*(?:#.*)?$")
-    _AUTO_FIX_RULES = {"PY002", "PY007"}
+    _SIMPLE_IMPORT = re.compile(
+        r"^[ \t]*import[ \t]+[A-Za-z_][A-Za-z0-9_.]*(?:[ \t]+as[ \t]+[A-Za-z_][A-Za-z0-9_]*)?[ \t]*(?:#.*)?$"
+    )
 
-    def run(self, state: WorkflowState) -> bool:
+    def propose(self, state: WorkflowState, allowed_rules: tuple[str, ...] = ("PY002", "PY007")) -> dict[str, Any] | None:
+        """Build an AST-verified patch proposal without mutating state.current_code yet."""
         review = state.review_runs[-1]
+        allowed = set(allowed_rules)
         lines = state.current_code.splitlines(keepends=True)
         py002_lines: list[int] = []
         py007_lines: list[int] = []
 
         for issue in review.issues:
-            if issue.line is None:
+            if issue.rule_id not in allowed or issue.line is None:
                 continue
             index = issue.line - 1
             if index < 0 or index >= len(lines):
@@ -71,70 +81,148 @@ class FixAgent:
                     py007_lines.append(issue.line)
 
         candidate = "".join(lines)
-        applied = False
         changed_lines = sorted(set(py002_lines + py007_lines))
-        if changed_lines and candidate != state.current_code:
-            # AST safety guard: never commit a patch that introduces a syntax error
-            try:
-                ast.parse(candidate)
-            except SyntaxError as exc:
-                state.send(
-                    "fix_agent",
-                    "workflow",
-                    "patch_rolled_back",
-                    {"reason": f"ast_syntax_guard_failed: {exc.msg}", "lines": changed_lines},
-                )
-            else:
-                before = state.current_code
-                state.current_code = candidate
-                applied = True
-                if py002_lines:
-                    state.patches.append(
-                        {
-                            "agent": "fix_agent",
-                            "rule_id": "PY002",
-                            "lines": sorted(set(py002_lines)),
-                            "description": "将裸 except: 安全收敛为 except Exception:",
-                            "before": before,
-                            "after": candidate,
-                        }
-                    )
-                if py007_lines:
-                    state.patches.append(
-                        {
-                            "agent": "fix_agent",
-                            "rule_id": "PY007",
-                            "lines": sorted(set(py007_lines)),
-                            "description": "移除未使用的独立顶层 import 语句",
-                            "before": before,
-                            "after": candidate,
-                        }
-                    )
+        if not changed_lines or candidate == state.current_code:
+            return None
 
-        unresolved = sorted(
-            {
-                issue.rule_id
-                for issue in review.issues
-                if issue.rule_id not in self._AUTO_FIX_RULES or (not applied and issue.rule_id in self._AUTO_FIX_RULES)
-            }
+        try:
+            ast.parse(candidate)
+        except SyntaxError as exc:
+            state.send(
+                "fix_agent",
+                "workflow",
+                "patch_rolled_back",
+                {"reason": f"ast_syntax_guard_failed: {exc.msg}", "lines": changed_lines},
+            )
+            return None
+
+        diff = "".join(
+            difflib.unified_diff(
+                state.current_code.splitlines(keepends=True),
+                candidate.splitlines(keepends=True),
+                fromfile="before.py",
+                tofile="after.py",
+            )
         )
+        rules_fixed = []
+        if py002_lines:
+            rules_fixed.append({"rule_id": "PY002", "lines": sorted(set(py002_lines)), "description": "将裸 except: 安全收敛为 except Exception:"})
+        if py007_lines:
+            rules_fixed.append({"rule_id": "PY007", "lines": sorted(set(py007_lines)), "description": "移除未使用的独立顶层 import 语句"})
+
+        return {
+            "before": state.current_code,
+            "after": candidate,
+            "diff": diff,
+            "changed_lines": changed_lines,
+            "entries": rules_fixed,
+        }
+
+    def apply_proposal(self, state: WorkflowState, proposal: dict[str, Any]) -> None:
+        state.current_code = proposal["after"]
+        for entry in proposal["entries"]:
+            state.patches.append(
+                {
+                    "agent": "fix_agent",
+                    "rule_id": entry["rule_id"],
+                    "lines": entry["lines"],
+                    "description": entry["description"],
+                    "before": proposal["before"],
+                    "after": proposal["after"],
+                }
+            )
+        review = state.review_runs[-1]
+        fixed_ids = {entry["rule_id"] for entry in proposal["entries"]}
+        unresolved = sorted({i.rule_id for i in review.issues if i.rule_id not in fixed_ids})
+        state.node_statuses["fix_agent"] = "passed"
         state.send(
             "fix_agent",
             "workflow",
             "fix_completed",
             {
-                "applied": applied,
-                "changed_lines": changed_lines if applied else [],
+                "applied": True,
+                "changed_lines": proposal["changed_lines"],
+                "fixed_rules": sorted(fixed_ids),
                 "unresolved_rules": unresolved,
             },
         )
-        return applied
+
+
+class VerifyAgent:
+    """Runs real Python unittest verification in an isolated temp directory subprocess."""
+
+    def run(
+        self,
+        state: WorkflowState,
+        phase: str = "post_patch",
+        timeout_sec: float = 8.0,
+    ) -> dict[str, Any]:
+        if not state.test_code or not state.test_code.strip():
+            state.node_statuses["verify_agent"] = "skipped"
+            receipt = {
+                "phase": phase,
+                "executed": False,
+                "ok": True,
+                "exit_code": 0,
+                "duration_ms": 0,
+                "stdout": "",
+                "stderr": "未提供外部单元测试脚本，跳过子进程执行验证。",
+            }
+            state.test_runs.append(receipt)
+            state.send("verify_agent", "workflow", "verify_skipped", {"phase": phase, "reason": "no_test_code"})
+            return receipt
+
+        state.node_statuses["verify_agent"] = "running"
+        t0 = time.monotonic()
+        with tempfile.TemporaryDirectory(prefix="hw2-verify-") as tmp_dir:
+            tmp_path = Path(tmp_dir)
+            (tmp_path / "target.py").write_text(state.current_code, encoding="utf-8")
+            (tmp_path / "test_target.py").write_text(state.test_code, encoding="utf-8")
+            try:
+                proc = subprocess.run(
+                    [sys.executable, "-m", "unittest", "-v", "test_target.py"],
+                    cwd=tmp_path,
+                    capture_output=True,
+                    text=True,
+                    timeout=timeout_sec,
+                    check=False,
+                )
+                ok = proc.returncode == 0
+                exit_code = proc.returncode
+                stdout = proc.stdout[:4000]
+                stderr = proc.stderr[:4000]
+            except subprocess.TimeoutExpired:
+                ok = False
+                exit_code = -1
+                stdout = ""
+                stderr = f"verification timed out after {timeout_sec}s"
+
+        duration_ms = int((time.monotonic() - t0) * 1000)
+        receipt = {
+            "phase": phase,
+            "executed": True,
+            "ok": ok,
+            "exit_code": exit_code,
+            "duration_ms": duration_ms,
+            "stdout": stdout,
+            "stderr": stderr,
+        }
+        state.test_runs.append(receipt)
+        state.node_statuses["verify_agent"] = "passed" if ok else "failed"
+        state.send(
+            "verify_agent",
+            "workflow",
+            "verify_completed",
+            {"phase": phase, "ok": ok, "exit_code": exit_code, "duration_ms": duration_ms},
+        )
+        return receipt
 
 
 class ReportAgent:
-    """Verifies final AST validity and generates a structured Markdown audit report."""
+    """Verifies final AST validity, summarizes test receipts & diff, and generates Markdown audit report."""
 
     def run(self, state: WorkflowState) -> None:
+        state.node_statuses["report_agent"] = "running"
         try:
             ast.parse(state.current_code)
             ast_ok = True
@@ -143,7 +231,9 @@ class ReportAgent:
 
         initial = state.review_runs[0]
         final = state.review_runs[-1]
-        state.verification_passed = ast_ok and len(final.issues) == 0
+        executed_tests = [r for r in state.test_runs if r.get("executed")]
+        latest_test_ok = executed_tests[-1]["ok"] if executed_tests else True
+        state.verification_passed = ast_ok and len(final.issues) == 0 and latest_test_ok
 
         diff_text = "".join(
             difflib.unified_diff(
@@ -155,10 +245,11 @@ class ReportAgent:
         )
 
         lines = [
-            f"# HW2 Multi-Agent Workflow Report (`{state.workflow_id}`)",
+            f"# HW2 Multi-Agent Workflow Audit Report (`{state.workflow_id}`)",
             "",
-            f"- **最终状态**：`{state.status}` · AST 校验：`{'通过' if ast_ok else '失败'}` · 全量清零：`{'是' if state.verification_passed else '否'}`",
-            f"- **审查轮次**：{len(state.review_runs)} 轮 · **自动修复补丁数**：{len(state.patches)}",
+            f"- **最终状态**：`{state.status}` · AST 校验：`{'通过' if ast_ok else '失败'}` · 全量门禁通过：`{'是' if state.verification_passed else '否'}`",
+            f"- **配置策略**：`{state.config.get('name', 'default')}`（审批模式：`{state.config.get('approval_policy', 'auto')}`，最大返工轮次：`{state.config.get('max_rounds', 2)}`）",
+            f"- **审查轮次**：{len(state.review_runs)} 轮 · **自动修复补丁数**：{len(state.patches)} · **子进程测试执行**：{len(executed_tests)} 次",
             f"- **问题收敛**：首轮 `{len(initial.issues)}` 项 → 终轮 `{len(final.issues)}` 项",
             "",
             "## 剩余问题清单",
@@ -171,7 +262,22 @@ class ReportAgent:
                 loc = f"L{issue.line}" if issue.line else "file"
                 lines.append(f"| `{issue.severity}` | `{issue.rule_id}` | {loc} | {issue.message} | {issue.suggestion} |")
         else:
-            lines.append("- 所有可检测问题已清零。")
+            lines.append("- 所有可检测静态问题已清零。")
+
+        if executed_tests:
+            lines += ["", "## 独立子进程测试验证回执", ""]
+            for idx, tr in enumerate(executed_tests, 1):
+                status_label = "PASS" if tr["ok"] else "FAIL"
+                lines.append(
+                    f"- 第 {idx} 次（`{tr['phase']}`）：**{status_label}** · exit={tr['exit_code']} · {tr['duration_ms']}ms"
+                )
+
+        if state.approval_history:
+            lines += ["", "## 人工审批记录", ""]
+            for item in state.approval_history:
+                decision = "批准" if item["approved"] else "拒绝"
+                fb = f"（意见：{item['feedback']}）" if item.get("feedback") else ""
+                lines.append(f"- 第 {item['round']} 轮：**{decision}**{fb}")
 
         if diff_text.strip():
             lines += ["", "## 自动修复 Diff", "", "```diff", diff_text.rstrip(), "```"]
@@ -181,6 +287,7 @@ class ReportAgent:
             lines.append(f"{msg.sequence}. `{msg.sender}` → `{msg.recipient}` · **{msg.kind}**")
 
         state.report_markdown = "\n".join(lines) + "\n"
+        state.node_statuses["report_agent"] = "passed"
         state.send(
             "report_agent",
             "workflow",
@@ -189,6 +296,7 @@ class ReportAgent:
                 "ast_valid": ast_ok,
                 "initial_issues": len(initial.issues),
                 "remaining_issues": len(final.issues),
+                "tests_executed": len(executed_tests),
                 "verification_passed": state.verification_passed,
             },
         )

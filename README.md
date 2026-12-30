@@ -1,51 +1,58 @@
-# HW2：多 Agent 代码审查、安全修复与验收工作流
+# HW2：4-Agent 代码审查、安全修复、隔离子进程验真与审批工作流
 
-这是一个可离线复现、也可接入真实大模型的 **三 Agent 协同工作流（`ReviewAgent → FixAgent → ReviewAgent 复审 → ReportAgent`）**：复用并升级了 HW1 的 AST 代码审查 Agent，新增带 **AST 语法安全门禁** 的受限修复 Agent，以及自动生成 Diff 与验收审计报告的报告 Agent。
+[![CI](https://github.com/uly609/homework2-agent-workflow/actions/workflows/ci.yml/badge.svg)](https://github.com/uly609/homework2-agent-workflow/actions/workflows/ci.yml)
 
-## 核心特性
+这是一个可离线复现、也可接入真实大模型的 **4-Agent 协同工作流平台（CLI + 本地 Web 工作台）**：基于声明式 YAML/JSON 配置编排 `ReviewAgent → FixAgent（含人工审批门）→ VerifyAgent（隔离子进程真跑单测 + 回归自动回滚）→ ReportAgent`，并持久化全部运行记录与消息日志。
 
-- **三 Agent 显式职责分离**：
-  1. `ReviewAgent`：调用 `CodeReviewAgent`（`PY001`–`PY008` + 结构摘要），发布 `review_completed` 消息；
-  2. `FixAgent`：仅对确定安全、无语义歧义的问题自动打补丁（`PY002` 裸 `except:` → `except Exception:`、`PY007` 独立未用顶层 `import`），并内置 **AST 语法安全护栏**（若补丁破坏语法自动回滚并记录 `patch_rolled_back`）；高危语义问题（如 `eval` / `exec` / 可变默认参数）保留在 `unresolved_rules` 交由人工处理；
-  3. `ReportAgent`：复核最终源码 AST 合法性、汇总首轮/终轮问题收敛与 Unified Diff，输出结构化 Markdown 审计报告。
-- **有界条件返工循环**：支持 `--max-rounds` 配置返工上限；无问题直接走 `fix_skipped` 短路分支；仅在成功应用补丁后才触发复审。
-- **共享状态与有序消息日志**：`WorkflowState` 完整记录原始源码、最终源码、每轮审查、补丁、报告及单调递增的 Agent 协作消息。
+## 核心亮点
 
-## 安装与运行
+- **4-Agent 显式分工与共享状态（`WorkflowState`）**：
+  1. **`ReviewAgent`**：复用并升级 HW1 `CodeReviewAgent`（`PY001`–`PY008` AST 规则 + 代码结构摘要），输出结构化问题列表。
+  2. **`FixAgent`**：仅对无语义歧义的安全规则（`PY002` 裸 `except:`、`PY007` 独立未用顶层 `import`）生成最小补丁，内置 **AST 语法护栏**；高危问题（`eval` / `exec` / 可变默认参数）明确保留在 `unresolved_rules` 交由人工处理。
+  3. **`VerifyAgent`（真实子进程验真 + 自动回滚）**：在独立临时目录子进程中真实执行 `python -m unittest`（带超时控制）；若自动补丁导致已有测试失败，**自动回滚源码到修前状态**并记录 `patch_rolled_back_test_failure`。
+  4. **`ReportAgent`**：汇总首/终轮问题收敛、测试执行回执、人工审批意见、Unified Diff 与 Agent 协作消息，输出 Markdown 审计报告。
+- **人工审批门（Human-in-the-Loop）**：支持 `approval_policy: auto | manual`。`manual` 模式下生成补丁后暂停并持久化到 `.homework2/runs.json`，人工检查 Diff 后点击批准/拒绝或用 `--resume <id> --approve|--reject` 续跑。
+- **声明式工作流配置**：内置 `workflows/default.yaml` 与 `workflows/strict_manual.yaml`（零外部依赖解析 YAML/JSON）。
+- **零依赖本地 Web 工作台**：`scripts/workflow_web.py` 一键拉起浏览器界面，内置 3 个典型演示场景（自动清零、人工审批门、测试失败自动回滚）、4 节点状态条、历史运行回放与一键导出报告。
 
-需要 Python 3.9+。
+## 快速启动
+
+需要 Python 3.9+（推荐 3.10+）。
 
 ```bash
 python3 -m pip install -r requirements.txt
 
-# 1) 全自动清零示例（裸 except 自动修复并通过复审）
-PYTHONPATH=backend python3 scripts/homework2_workflow.py --file examples/unsafe_example.py
+# 1) 启动本地 Web 工作台（推荐）
+PYTHONPATH=backend python3 scripts/workflow_web.py --open-browser
+# 浏览器访问 http://127.0.0.1:8770
 
-# 2) 多问题混合示例（自动修复 PY002/PY007，保留 PY003/PY004 给人工，输出 Markdown 报告）
+# 2) CLI 全自动修复 + 真实单元测试验证
 PYTHONPATH=backend python3 scripts/homework2_workflow.py \
-  --file examples/multi_issue_example.py --format markdown
+  --file examples/unsafe_example.py \
+  --tests examples/test_unsafe_example.py \
+  --config workflows/default.yaml
 
-# 3) 干净代码短路分支（自动跳过修复与二轮复审）
-PYTHONPATH=backend python3 scripts/homework2_workflow.py --file examples/clean_example.py --json
-```
-
-配置真实 OpenAI-compatible 模型服务（可选，不配置时离线确定性运行）：
-
-```bash
-export CODE_AGENT_API_URL=https://your-openai-compatible-endpoint/v1
-export CODE_AGENT_API_KEY=your-key
-export CODE_AGENT_MODEL=qwen-plus
+# 3) CLI 人工审批门演示（暂停 → 审批续跑）
+PYTHONPATH=backend python3 scripts/homework2_workflow.py \
+  --file examples/multi_issue_example.py \
+  --config workflows/strict_manual.yaml --workflow-id demo-manual
+PYTHONPATH=backend python3 scripts/homework2_workflow.py \
+  --resume demo-manual --approve --feedback "确认仅收敛裸 except 与移除未用 import" --format markdown
 ```
 
 ## 测试验证
 
 ```bash
-PYTHONPATH=backend python3 -m pytest backend/tests/test_homework2_workflow.py -v
+PYTHONPATH=backend python3 -m pytest backend/tests -v
 ```
+
+4 个模块化测试文件覆盖工作流引擎、YAML/JSON 配置、人工审批暂停/恢复、子进程验真与自动回滚、本地 Web HTTP API 及 CLI。
 
 ## 提交内容
 
-- [`docs/design.md`](docs/design.md)：架构图、三 Agent 职责、共享状态模型、AST 回滚安全机制与扩展方向。
-- `examples/`：`unsafe_example.py`、`multi_issue_example.py`、`clean_example.py`（覆盖全修复、部分修复、跳过修复三条分支）。
-- `backend/tests/test_homework2_workflow.py`：7 项端到端与边界单元测试。
-- [`demo-video.mp4`](demo-video.mp4)：终端实机运行录屏。
+- [`docs/design.md`](docs/design.md)：系统架构图、4-Agent 职责矩阵、审批暂停/恢复、测试回滚机制与共享状态模型。
+- `workflows/`：`default.yaml`、`strict_manual.yaml` 声明式工作流配置。
+- `scripts/`：`homework2_workflow.py`（CLI）与 `workflow_web.py` / `workflow.html` / `workflow.js`（本地 Web 工作台）。
+- `examples/`：`unsafe_example.py`、`test_unsafe_example.py`、`multi_issue_example.py`、`clean_example.py`。
+- `backend/tests/`：4 组自动化单元测试 + GitHub Actions CI（`.github/workflows/ci.yml`）。
+- [`demo-video.mp4`](demo-video.mp4)：终端实机操作演示录屏。

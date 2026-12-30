@@ -30,7 +30,7 @@ def test_workflow_fixes_bare_except_and_passes_reverify(tmp_path) -> None:
     assert state.patches[0]["rule_id"] == "PY002"
     assert "except Exception:" in state.current_code
     assert state.verification_passed is True
-    assert "HW2 Multi-Agent Workflow Report" in state.report_markdown
+    assert "HW2 Multi-Agent Workflow Audit Report" in state.report_markdown
 
 
 def test_workflow_skips_fix_on_clean_code(tmp_path) -> None:

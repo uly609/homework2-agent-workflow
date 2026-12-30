@@ -6,16 +6,24 @@ import json
 import sys
 from pathlib import Path
 
-from app.workflow import WorkflowEngine
+from app.workflow import WorkflowConfig, WorkflowEngine, load_workflow_config
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Homework 2 multi-Agent code review & safe-fix workflow")
-    source = parser.add_mutually_exclusive_group(required=True)
-    source.add_argument("--file", type=Path, help="Python file to review and safely patch")
-    source.add_argument("--code", help="Python source code as text")
-    parser.add_argument("--workflow-id", default="homework2-demo")
-    parser.add_argument("--max-rounds", type=int, default=2, help="Maximum fix-and-reverify rounds (default: 2)")
+    parser = argparse.ArgumentParser(description="Homework 2: 4-Agent Code Review, Safe Fix & Verification Workflow")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--file", type=Path, help="Python file to review, safely patch, and verify")
+    mode.add_argument("--code", help="Python source code as inline text")
+    mode.add_argument("--resume", metavar="WORKFLOW_ID", help="Resume a paused manual-approval workflow run")
+    parser.add_argument("--tests", type=Path, help="Optional unittest Python file executed by VerifyAgent in isolation")
+    parser.add_argument("--config", help="Preset name (default|strict_manual|review_only) or path to YAML/JSON config")
+    parser.add_argument("--approval", choices=("auto", "manual"), help="Override approval policy")
+    parser.add_argument("--workflow-id", default=None)
+    parser.add_argument("--max-rounds", type=int, default=None, help="Override maximum fix-and-reverify rounds (1-5)")
+    parser.add_argument("--store", type=Path, default=Path(".homework2/runs.json"), help="Path to run store JSON")
+    parser.add_argument("--approve", action="store_true", help="Approve pending patch when using --resume")
+    parser.add_argument("--reject", action="store_true", help="Reject pending patch when using --resume")
+    parser.add_argument("--feedback", default="", help="Optional human reviewer feedback for --resume")
     parser.add_argument("--format", choices=("text", "markdown", "json"), default="text")
     parser.add_argument("--json", action="store_true", dest="as_json", help="Shortcut for --format json")
     parser.add_argument("--output", type=Path, help="Optional file path to save the rendered report")
@@ -33,7 +41,11 @@ def render_text(result) -> str:
             where = f"line {issue.line}" if issue.line else "file"
             lines.append(f"- [{issue.severity}] {issue.rule_id} {where}: {issue.message}")
             lines.append(f"  建议：{issue.suggestion}")
-    if state.patches:
+    if state.status == "awaiting_approval" and state.pending_patch:
+        lines.append("\n[AWAITING HUMAN APPROVAL] Proposed Patch:")
+        lines.append(state.pending_patch["diff"].rstrip())
+        lines.append(f"Run with --resume {state.workflow_id} --approve (or --reject) to continue.")
+    elif state.patches:
         lines.append("\nPatch:")
         diff = "".join(
             difflib.unified_diff(
@@ -46,32 +58,74 @@ def render_text(result) -> str:
         lines.append(diff.rstrip())
     else:
         lines.append("\nNo automatic patch was applicable.")
+
+    executed = [t for t in state.test_runs if t.get("executed")]
+    if executed:
+        lines.append("\nSubprocess Verification Runs:")
+        for idx, t in enumerate(executed, 1):
+            lines.append(f"- #{idx} [{t['phase']}] {'PASS' if t['ok'] else 'FAIL'} (exit={t['exit_code']}, {t['duration_ms']}ms)")
+
     lines.append(f"\nMessages exchanged: {len(state.messages)}")
     for message in state.messages:
         lines.append(f"{message.sequence}. {message.sender} -> {message.recipient}: {message.kind}")
     return "\n".join(lines)
 
 
+def _read_file_checked(path: Path) -> str | None:
+    if not path.exists():
+        print(f"Error: file not found: {path}", file=sys.stderr)
+        return None
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        print(f"Error: failed to read {path}: {exc}", file=sys.stderr)
+        return None
+
+
 def main() -> int:
     args = build_parser().parse_args()
-    if args.file is not None:
-        if not args.file.exists():
-            print(f"Error: file not found: {args.file}", file=sys.stderr)
-            return 2
+    cfg = load_workflow_config(args.config)
+    if args.approval:
+        cfg = WorkflowConfig(
+            name=cfg.name,
+            approval_policy=args.approval,
+            max_rounds=cfg.max_rounds,
+            auto_fix_rules=cfg.auto_fix_rules,
+            run_tests=cfg.run_tests,
+            test_timeout_sec=cfg.test_timeout_sec,
+            rollback_on_test_failure=cfg.rollback_on_test_failure,
+        )
+
+    engine = WorkflowEngine(store_path=args.store, max_rounds=args.max_rounds, config=cfg)
+
+    if args.resume:
+        approved = not args.reject
         try:
-            code = args.file.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError) as exc:
-            print(f"Error: failed to read {args.file}: {exc}", file=sys.stderr)
+            result = engine.resume_sync(args.resume, approved=approved, feedback=args.feedback)
+        except (KeyError, ValueError) as exc:
+            print(f"Error: {exc}", file=sys.stderr)
             return 2
     else:
-        code = args.code or ""
+        if args.file is not None:
+            code = _read_file_checked(args.file)
+            if code is None:
+                return 2
+        else:
+            code = args.code or ""
 
-    result = WorkflowEngine(max_rounds=args.max_rounds).run_sync(code, args.workflow_id)
+        test_code = None
+        if args.tests is not None:
+            test_code = _read_file_checked(args.tests)
+            if test_code is None:
+                return 2
+
+        result = engine.run_sync(code, workflow_id=args.workflow_id or "homework2-demo", test_code=test_code)
+
     fmt = "json" if args.as_json else args.format
     if fmt == "json":
         rendered = json.dumps(result.to_dict(), ensure_ascii=False, indent=2)
     elif fmt == "markdown":
-        rendered = result.state.report_markdown
+        rendered = result.state.report_markdown or render_text(result)
     else:
         rendered = render_text(result)
 

@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>HW2 · 多 Agent 代码审查与验证工作流工作台</title>
+  <style>
+    :root { --bg:#0f172a; --card:#1e293b; --muted:#94a3b8; --text:#f1f5f9; --accent:#38bdf8; --ok:#22c55e; --warn:#f59e0b; --err:#ef4444; --border:#334155; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background:var(--bg); color:var(--text); }
+    header { padding:16px 24px; border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; }
+    header h1 { margin:0; font-size:18px; }
+    header .sub { color:var(--muted); font-size:13px; }
+    main { display:grid; grid-template-columns: 1.05fr 1.15fr; gap:16px; padding:16px 24px; max-width:1440px; margin:0 auto; }
+    @media (max-width: 980px) { main { grid-template-columns: 1fr; } }
+    .card { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:16px; }
+    .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:10px; }
+    label { font-size:13px; color:var(--muted); }
+    select, input, textarea, button { font:inherit; border-radius:6px; border:1px solid var(--border); background:#0b1220; color:var(--text); padding:6px 10px; }
+    textarea { width:100%; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size:13px; line-height:1.45; resize:vertical; }
+    button { cursor:pointer; background:#1d4ed8; border-color:#2563eb; font-weight:600; }
+    button.secondary { background:#334155; border-color:#475569; }
+    button.ok { background:#15803d; border-color:#16a34a; }
+    button.danger { background:#b91c1c; border-color:#dc2626; }
+    button:disabled { opacity:0.5; cursor:not-allowed; }
+    .stepper { display:grid; grid-template-columns: repeat(4, 1fr); gap:8px; margin-bottom:12px; }
+    .step { border:1px solid var(--border); border-radius:8px; padding:8px 10px; background:#0b1220; font-size:12px; }
+    .step .name { font-weight:700; margin-bottom:4px; }
+    .badge { display:inline-block; padding:2px 7px; border-radius:999px; font-size:11px; font-weight:600; }
+    .badge.passed { background:#14532d; color:#86efac; }
+    .badge.failed, .badge.rolled_back { background:#7f1d1d; color:#fca5a5; }
+    .badge.awaiting_approval { background:#78350f; color:#fde68a; }
+    .badge.skipped, .badge.pending { background:#334155; color:#cbd5e1; }
+    .approval-box { border:1px solid var(--warn); background:rgba(245,158,11,0.12); border-radius:8px; padding:12px; margin-bottom:12px; display:none; }
+    .tabs { display:flex; gap:6px; border-bottom:1px solid var(--border); padding-bottom:8px; margin-bottom:10px; flex-wrap:wrap; }
+    .tab-btn { background:transparent; border:1px solid var(--border); color:var(--muted); font-size:12px; padding:5px 10px; }
+    .tab-btn.active { background:var(--accent); color:#0f172a; border-color:var(--accent); }
+    pre { background:#0b1220; border:1px solid var(--border); border-radius:6px; padding:10px; overflow:auto; font-size:12px; max-height:360px; white-space:pre-wrap; }
+    .issue { border-left:3px solid var(--warn); background:#0b1220; padding:8px 10px; border-radius:6px; margin-bottom:8px; font-size:13px; }
+    .issue.error { border-left-color:var(--err); }
+    .issue.info { border-left-color:var(--accent); }
+    .run-item { display:flex; justify-content:space-between; align-items:center; padding:6px 8px; border:1px solid var(--border); border-radius:6px; margin-bottom:6px; font-size:12px; cursor:pointer; background:#0b1220; }
+    .run-item:hover { border-color:var(--accent); }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>HW2 · 4-Agent 代码审查、安全修复与验证工作台</h1>
+      <div class="sub">ReviewAgent → FixAgent（含人工审批门）→ VerifyAgent（隔离单测 + 自动回滚）→ ReportAgent</div>
+    </div>
+    <div class="row" style="margin:0;">
+      <button class="secondary" id="btnExportMd" disabled>导出 Markdown</button>
+      <button class="secondary" id="btnExportJson" disabled>导出 JSON</button>
+    </div>
+  </header>
+  <main>
+    <section class="card">
+      <div class="row">
+        <label>预置场景：</label>
+        <select id="scenarioSelect"></select>
+        <button class="secondary" id="btnLoadScenario">加载场景</button>
+      </div>
+      <div class="row">
+        <label>审批策略：</label>
+        <select id="approvalPolicy">
+          <option value="auto">自动执行 (auto)</option>
+          <option value="manual">人工审批门 (manual)</option>
+        </select>
+        <label>最大返工轮次：</label>
+        <input id="maxRounds" type="number" min="1" max="5" value="2" style="width:64px;" />
+        <button id="btnRun">运行工作流</button>
+      </div>
+      <label>待审 Python 源码（`target.py`）</label>
+      <textarea id="codeInput" rows="11"></textarea>
+      <div style="height:10px;"></div>
+      <label>独立单元测试脚本（可选，`test_target.py`，由 VerifyAgent 在隔离子进程运行）</label>
+      <textarea id="testInput" rows="8"></textarea>
+      <div style="height:12px;"></div>
+      <label>历史运行记录（点击回放或继续审批）</label>
+      <div id="runsList" style="margin-top:6px;"></div>
+    </section>
+
+    <section class="card">
+      <div class="stepper" id="stepper"></div>
+      <div class="approval-box" id="approvalBox">
+        <div style="font-weight:700; margin-bottom:6px;">⏸ 等待人工审批补丁（manual gate）</div>
+        <pre id="pendingDiff"></pre>
+        <div class="row" style="margin-top:8px; margin-bottom:0;">
+          <input id="approvalFeedback" placeholder="可选：输入人工审查意见" style="flex:1;" />
+          <button class="ok" id="btnApprove">批准并继续验证</button>
+          <button class="danger" id="btnReject">拒绝补丁</button>
+        </div>
+      </div>
+      <div class="tabs">
+        <button class="tab-btn active" data-tab="reviews">审查对比</button>
+        <button class="tab-btn" data-tab="diff">修复 Diff</button>
+        <button class="tab-btn" data-tab="tests">子进程测试回执</button>
+        <button class="tab-btn" data-tab="messages">Agent 消息日志</button>
+        <button class="tab-btn" data-tab="report">Markdown 报告</button>
+      </div>
+      <div id="tabContent"><pre>点击左侧「运行工作流」查看结果。</pre></div>
+    </section>
+  </main>
+  <script src="/workflow.js"></script>
+</body>
+</html>

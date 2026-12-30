@@ -1,11 +1,7 @@
-.env
-.env.*
+.homework2/
+.venv/
 __pycache__/
 *.py[cod]
 .pytest_cache/
-.homework2/
-.venv/
-venv/
-dist/
-build/
-*.egg-info/
+.env
+.DS_Store

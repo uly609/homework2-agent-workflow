@@ -1,0 +1,9 @@
+name: strict_manual
+approval_policy: manual
+max_rounds: 2
+auto_fix_rules:
+  - PY002
+  - PY007
+run_tests: true
+test_timeout_sec: 8.0
+rollback_on_test_failure: true
