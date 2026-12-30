@@ -3,51 +3,93 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>HW2 · 多 Agent 代码审查与验证工作流工作台</title>
+  <title>HW2 · 多 Agent 审查修复工作流工作台</title>
   <style>
-    :root { --bg:#0f172a; --card:#1e293b; --muted:#94a3b8; --text:#f1f5f9; --accent:#38bdf8; --ok:#22c55e; --warn:#f59e0b; --err:#ef4444; --border:#334155; }
+    :root {
+      --bg: #f5f7fb;
+      --card: #ffffff;
+      --panel: #f8fafc;
+      --text: #0f172a;
+      --muted: #64748b;
+      --border: #e2e8f0;
+      --accent: #2563eb;
+      --ok: #16a34a;
+      --ok-bg: #dcfce7;
+      --warn: #d97706;
+      --warn-bg: #fef3c7;
+      --err: #dc2626;
+      --err-bg: #fee2e2;
+      --skip: #64748b;
+      --skip-bg: #f1f5f9;
+    }
     * { box-sizing: border-box; }
-    body { margin:0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background:var(--bg); color:var(--text); }
-    header { padding:16px 24px; border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; }
-    header h1 { margin:0; font-size:18px; }
-    header .sub { color:var(--muted); font-size:13px; }
-    main { display:grid; grid-template-columns: 1.05fr 1.15fr; gap:16px; padding:16px 24px; max-width:1440px; margin:0 auto; }
-    @media (max-width: 980px) { main { grid-template-columns: 1fr; } }
-    .card { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:16px; }
-    .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:10px; }
-    label { font-size:13px; color:var(--muted); }
-    select, input, textarea, button { font:inherit; border-radius:6px; border:1px solid var(--border); background:#0b1220; color:var(--text); padding:6px 10px; }
-    textarea { width:100%; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size:13px; line-height:1.45; resize:vertical; }
-    button { cursor:pointer; background:#1d4ed8; border-color:#2563eb; font-weight:600; }
-    button.secondary { background:#334155; border-color:#475569; }
-    button.ok { background:#15803d; border-color:#16a34a; }
-    button.danger { background:#b91c1c; border-color:#dc2626; }
-    button:disabled { opacity:0.5; cursor:not-allowed; }
-    .stepper { display:grid; grid-template-columns: repeat(4, 1fr); gap:8px; margin-bottom:12px; }
-    .step { border:1px solid var(--border); border-radius:8px; padding:8px 10px; background:#0b1220; font-size:12px; }
-    .step .name { font-weight:700; margin-bottom:4px; }
-    .badge { display:inline-block; padding:2px 7px; border-radius:999px; font-size:11px; font-weight:600; }
-    .badge.passed { background:#14532d; color:#86efac; }
-    .badge.failed, .badge.rolled_back { background:#7f1d1d; color:#fca5a5; }
-    .badge.awaiting_approval { background:#78350f; color:#fde68a; }
-    .badge.skipped, .badge.pending { background:#334155; color:#cbd5e1; }
-    .approval-box { border:1px solid var(--warn); background:rgba(245,158,11,0.12); border-radius:8px; padding:12px; margin-bottom:12px; display:none; }
-    .tabs { display:flex; gap:6px; border-bottom:1px solid var(--border); padding-bottom:8px; margin-bottom:10px; flex-wrap:wrap; }
-    .tab-btn { background:transparent; border:1px solid var(--border); color:var(--muted); font-size:12px; padding:5px 10px; }
-    .tab-btn.active { background:var(--accent); color:#0f172a; border-color:var(--accent); }
-    pre { background:#0b1220; border:1px solid var(--border); border-radius:6px; padding:10px; overflow:auto; font-size:12px; max-height:360px; white-space:pre-wrap; }
-    .issue { border-left:3px solid var(--warn); background:#0b1220; padding:8px 10px; border-radius:6px; margin-bottom:8px; font-size:13px; }
-    .issue.error { border-left-color:var(--err); }
-    .issue.info { border-left-color:var(--accent); }
-    .run-item { display:flex; justify-content:space-between; align-items:center; padding:6px 8px; border:1px solid var(--border); border-radius:6px; margin-bottom:6px; font-size:12px; cursor:pointer; background:#0b1220; }
-    .run-item:hover { border-color:var(--accent); }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif; background: var(--bg); color: var(--text); }
+    header { background: var(--card); border-bottom: 1px solid var(--border); padding: 14px 24px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+    header h1 { margin: 0; font-size: 17px; font-weight: 700; }
+    header .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
+    main { display: grid; grid-template-columns: 0.92fr 1.28fr; gap: 16px; padding: 16px 24px; max-width: 1480px; margin: 0 auto; }
+    @media (max-width: 1024px) { main { grid-template-columns: 1fr; } }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04); }
+    .section-title { font-size: 13px; font-weight: 700; color: var(--text); margin: 0 0 8px 0; display: flex; justify-content: space-between; align-items: center; }
+    .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+    label { font-size: 12px; color: var(--muted); font-weight: 600; }
+    select, input, textarea, button { font: inherit; font-size: 13px; border-radius: 6px; border: 1px solid var(--border); background: var(--card); color: var(--text); padding: 6px 10px; }
+    textarea { width: 100%; background: var(--panel); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; line-height: 1.5; resize: vertical; }
+    button { cursor: pointer; background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; transition: opacity 0.15s; }
+    button:hover:not(:disabled) { opacity: 0.9; }
+    button.secondary { background: var(--card); border-color: var(--border); color: var(--text); }
+    button.ok { background: var(--ok); border-color: var(--ok); color: #fff; }
+    button.danger { background: var(--err); border-color: var(--err); color: #fff; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    /* Visual Workflow Graph Canvas */
+    .graph-wrap { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 10px; margin-bottom: 12px; overflow-x: auto; }
+    .graph-hint { font-size: 11px; color: var(--muted); margin-top: 4px; display: flex; justify-content: space-between; }
+    svg.wf-graph { width: 100%; min-width: 660px; height: 196px; display: block; }
+    .wf-node { cursor: pointer; transition: filter 0.15s; }
+    .wf-node:hover { filter: drop-shadow(0 2px 6px rgba(37, 99, 235, 0.18)); }
+    .wf-node rect { fill: #ffffff; stroke: #cbd5e1; stroke-width: 1.5; rx: 8; ry: 8; }
+    .wf-node.passed rect { fill: #f0fdf4; stroke: #16a34a; }
+    .wf-node.awaiting_approval rect { fill: #fffbeb; stroke: #d97706; stroke-width: 2; }
+    .wf-node.failed rect, .wf-node.rolled_back rect { fill: #fef2f2; stroke: #dc2626; stroke-width: 2; }
+    .wf-node.skipped rect { fill: #f8fafc; stroke: #94a3b8; stroke-dasharray: 4 3; }
+    .wf-node.active rect { stroke: #2563eb; stroke-width: 2.2; }
+    .wf-node text.title { font-size: 12px; font-weight: 700; fill: #0f172a; }
+    .wf-node text.sub { font-size: 10.5px; fill: #475569; }
+    .wf-edge { fill: none; stroke: #94a3b8; stroke-width: 1.6; }
+    .wf-edge.active { stroke: #16a34a; stroke-width: 2; }
+    .wf-edge.warn { stroke: #d97706; stroke-width: 2; }
+    .wf-edge.rollback { stroke: #dc2626; stroke-width: 1.8; stroke-dasharray: 5 3; }
+    .wf-edge-label { font-size: 10px; fill: #64748b; }
+
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; }
+    .badge.passed { background: var(--ok-bg); color: #166534; }
+    .badge.failed, .badge.rolled_back { background: var(--err-bg); color: #991b1b; }
+    .badge.awaiting_approval { background: var(--warn-bg); color: #92400e; }
+    .badge.skipped, .badge.pending { background: var(--skip-bg); color: var(--skip); }
+
+    .approval-box { border: 1px solid #f59e0b; background: #fffbeb; border-radius: 8px; padding: 12px; margin-bottom: 12px; display: none; }
+    .tabs { display: flex; gap: 6px; border-bottom: 1px solid var(--border); padding-bottom: 8px; margin-bottom: 10px; flex-wrap: wrap; }
+    .tab-btn { background: var(--panel); border: 1px solid var(--border); color: var(--muted); font-size: 12px; padding: 5px 10px; }
+    .tab-btn.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+    pre { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 10px; overflow: auto; font-size: 12px; max-height: 360px; white-space: pre-wrap; margin: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .diff-box { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; overflow: auto; max-height: 360px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+    .diff-line { padding: 1px 10px; white-space: pre; }
+    .diff-add { background: #dcfce7; color: #14532d; }
+    .diff-del { background: #fee2e2; color: #7f1d1d; }
+    .diff-hunk { background: #e0f2fe; color: #075985; font-weight: 600; }
+    .issue { border-left: 3px solid var(--warn); background: var(--panel); border-top: 1px solid var(--border); border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); padding: 8px 10px; border-radius: 6px; margin-bottom: 8px; font-size: 13px; }
+    .issue.error { border-left-color: var(--err); }
+    .issue.info { border-left-color: var(--accent); }
+    .run-item { display: flex; justify-content: space-between; align-items: center; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; margin-bottom: 6px; font-size: 12px; cursor: pointer; background: var(--panel); }
+    .run-item:hover { border-color: var(--accent); background: #eff6ff; }
   </style>
 </head>
 <body>
   <header>
     <div>
-      <h1>HW2 · 4-Agent 代码审查、安全修复与验证工作台</h1>
-      <div class="sub">ReviewAgent → FixAgent（含人工审批门）→ VerifyAgent（隔离单测 + 自动回滚）→ ReportAgent</div>
+      <h1>HW2 · 多 Agent 审查修复工作流</h1>
+      <div class="sub">可视化编排画布 · 受限补丁 · 人工审批门 · 并行双门禁与单测回滚</div>
     </div>
     <div class="row" style="margin:0;">
       <button class="ok" id="btnMultiFileDemo">运行多文件项目 (mini_ledger)</button>
@@ -55,54 +97,67 @@
       <button class="secondary" id="btnExportJson" disabled>导出 JSON</button>
     </div>
   </header>
+
   <main>
     <section class="card">
       <div class="row">
-        <label>预置场景：</label>
-        <select id="scenarioSelect"></select>
-        <button class="secondary" id="btnLoadScenario">加载场景</button>
+        <label>预置场景</label>
+        <select id="scenarioSelect" style="flex:1;"></select>
+        <button class="secondary" id="btnLoadScenario">加载</button>
       </div>
       <div class="row">
-        <label>审批策略：</label>
+        <label>审批策略</label>
         <select id="approvalPolicy">
           <option value="auto">自动执行 (auto)</option>
           <option value="manual">人工审批门 (manual)</option>
         </select>
-        <label>最大返工轮次：</label>
-        <input id="maxRounds" type="number" min="1" max="5" value="2" style="width:64px;" />
+        <label>返工上限</label>
+        <input id="maxRounds" type="number" min="1" max="5" value="2" style="width:58px;" />
         <button id="btnRun">运行工作流</button>
       </div>
-      <label>待审 Python 源码（`target.py`）</label>
-      <textarea id="codeInput" rows="11"></textarea>
+      <label>待审 Python 源码（target.py）</label>
+      <textarea id="codeInput" rows="10"></textarea>
       <div style="height:10px;"></div>
-      <label>独立单元测试脚本（可选，`test_target.py`，由 VerifyAgent 在隔离子进程运行）</label>
-      <textarea id="testInput" rows="8"></textarea>
+      <label>单元测试脚本（可选，test_target.py，在隔离子进程运行）</label>
+      <textarea id="testInput" rows="7"></textarea>
       <div style="height:12px;"></div>
-      <label>历史运行记录（点击回放或继续审批）</label>
-      <div id="runsList" style="margin-top:6px;"></div>
+      <div class="section-title"><span>历史运行记录</span><span style="font-weight:400;color:var(--muted);font-size:11px;">点击回放或续审</span></div>
+      <div id="runsList"></div>
     </section>
 
     <section class="card">
-      <div class="stepper" id="stepper"></div>
+      <div class="section-title">
+        <span>编排流程图（点击节点查看对应产物）</span>
+        <span id="runStatusBadge" class="badge pending">未运行</span>
+      </div>
+      <div class="graph-wrap">
+        <svg id="workflowGraph" class="wf-graph" viewBox="0 0 740 196" xmlns="http://www.w3.org/2000/svg"></svg>
+        <div class="graph-hint">
+          <span>图例：绿色=通过 · 橙色=待人工审批 · 红色=测试失败/回滚 · 虚线=跳过</span>
+          <span id="graphMeta">等待执行</span>
+        </div>
+      </div>
+
       <div class="approval-box" id="approvalBox">
-        <div style="font-weight:700; margin-bottom:6px;">⏸ 等待人工审批补丁（manual gate）</div>
-        <pre id="pendingDiff"></pre>
-        <div class="row" style="margin-top:8px; margin-bottom:0;">
+        <div style="font-weight:700; margin-bottom:6px; color:#92400e;">等待人工审批补丁（源码尚未改动）</div>
+        <div id="pendingDiff" class="diff-box" style="margin-bottom:8px;"></div>
+        <div class="row" style="margin-bottom:0;">
           <input id="approvalFeedback" placeholder="可选：输入人工审查意见" style="flex:1;" />
           <button class="ok" id="btnApprove">批准并继续验证</button>
           <button class="danger" id="btnReject">拒绝补丁</button>
         </div>
       </div>
+
       <div class="tabs">
         <button class="tab-btn active" data-tab="reviews">审查对比</button>
         <button class="tab-btn" data-tab="diff">修复 Diff</button>
-        <button class="tab-btn" data-tab="tests">子进程测试回执</button>
-        <button class="tab-btn" data-tab="messages">Agent 消息日志</button>
+        <button class="tab-btn" data-tab="tests">单测回执</button>
+        <button class="tab-btn" data-tab="messages">消息日志</button>
         <button class="tab-btn" data-tab="manifest">SHA-256 清单</button>
         <button class="tab-btn" data-tab="lessons">经验记忆</button>
-        <button class="tab-btn" data-tab="report">Markdown 报告</button>
+        <button class="tab-btn" data-tab="report">审计报告</button>
       </div>
-      <div id="tabContent"><pre>点击左侧「运行工作流」查看结果。</pre></div>
+      <div id="tabContent"><pre>点击左侧「运行工作流」或顶部「运行多文件项目」查看结果。</pre></div>
     </section>
   </main>
   <script src="/workflow.js"></script>
