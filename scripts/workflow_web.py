@@ -15,7 +15,14 @@ BACKEND = ROOT / "backend"
 if str(BACKEND) not in sys.path:
     sys.path.insert(0, str(BACKEND))
 
-from app.workflow import PRESET_CONFIGS, WorkflowConfig, WorkflowEngine, WorkflowRunStore  # noqa: E402
+from app.workflow import (  # noqa: E402
+    LessonStore,
+    MultiFileWorkflowRunner,
+    PRESET_CONFIGS,
+    WorkflowConfig,
+    WorkflowEngine,
+    WorkflowRunStore,
+)
 
 STATIC_DIR = Path(__file__).resolve().parent
 
@@ -84,6 +91,8 @@ DEMO_SCENARIOS: dict[str, dict[str, Any]] = {
 
 
 def make_handler(store_path: Path):
+    lessons_path = store_path.parent / "lessons.json"
+
     class WorkflowHandler(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
             del format, args
@@ -134,6 +143,13 @@ def make_handler(store_path: Path):
                 store = WorkflowRunStore(store_path)
                 self._send_json(HTTPStatus.OK, {"runs": store.list_summaries()})
                 return
+            if parsed.path == "/api/lessons":
+                store = LessonStore(lessons_path)
+                self._send_json(
+                    HTTPStatus.OK,
+                    {"lessons": store.list_lessons(), "blocked_rules": sorted(store.blocked_rules())},
+                )
+                return
             if parsed.path.startswith("/api/runs/"):
                 run_id = parsed.path.removeprefix("/api/runs/").strip("/")
                 state = WorkflowRunStore(store_path).load(run_id)
@@ -150,6 +166,19 @@ def make_handler(store_path: Path):
                 body = self._read_json()
             except (UnicodeDecodeError, json.JSONDecodeError) as exc:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": f"invalid JSON: {exc}"})
+                return
+
+            if parsed.path == "/api/workspace-demo":
+                respect = bool(body.get("respect_lessons", False))
+                demo_dir = ROOT / "examples" / "mini_ledger"
+                runner = MultiFileWorkflowRunner(lessons_path=lessons_path, respect_lessons=respect)
+                summary = runner.run_on_directory(demo_dir, workflow_id=body.get("workflow_id") or None)
+                self._send_json(HTTPStatus.OK, summary)
+                return
+
+            if parsed.path == "/api/lessons/clear":
+                LessonStore(lessons_path).clear()
+                self._send_json(HTTPStatus.OK, {"ok": True, "lessons": [], "blocked_rules": []})
                 return
 
             if parsed.path == "/api/runs":

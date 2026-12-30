@@ -23,13 +23,17 @@ PYTHONPATH=backend python3 scripts/workflow_web.py --open-browser
 ## 命令行用法
 
 ```bash
-# 全自动修复并运行外部单元测试
+# 1) 多文件项目隔离运行（拷贝到临时目录 → 多文件修复 → 并行静态/单测双门禁 → 生成 SHA-256 交付清单）
+PYTHONPATH=backend python3 scripts/homework2_workflow.py \
+  --dir examples/mini_ledger --respect-lessons
+
+# 2) 单文件全自动修复并运行外部单元测试
 PYTHONPATH=backend python3 scripts/homework2_workflow.py \
   --file examples/unsafe_example.py \
   --tests examples/test_unsafe_example.py \
   --config workflows/default.yaml
 
-# 人工审批门：先暂停生成待审补丁，再用 --resume 批准或拒绝
+# 3) 人工审批门：先暂停生成待审补丁，再用 --resume 批准或拒绝
 PYTHONPATH=backend python3 scripts/homework2_workflow.py \
   --file examples/multi_issue_example.py \
   --config workflows/strict_manual.yaml --workflow-id demo-manual
@@ -46,7 +50,7 @@ PYTHONPATH=backend python3 scripts/homework2_workflow.py \
 PYTHONPATH=backend python3 -m pytest backend/tests -v
 ```
 
-测试拆分为 7 个模块文件，覆盖工作流主循环、YAML/JSON 配置解析、人工审批暂停与恢复、子进程单测超时与自动回滚、持久化存储损坏恢复、指标统计、Web HTTP 接口与 CLI。
+测试拆分为 9 个模块文件，覆盖工作流主循环、多文件隔离副本与并行双门禁、经验记忆防复发、SHA-256 交付验签、YAML/JSON 配置解析、人工审批暂停与恢复、子进程单测超时与自动回滚、Web HTTP 接口与 CLI。
 
 ## 相关文档
 

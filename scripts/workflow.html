@@ -50,6 +50,7 @@
       <div class="sub">ReviewAgent → FixAgent（含人工审批门）→ VerifyAgent（隔离单测 + 自动回滚）→ ReportAgent</div>
     </div>
     <div class="row" style="margin:0;">
+      <button class="ok" id="btnMultiFileDemo">运行多文件项目 (mini_ledger)</button>
       <button class="secondary" id="btnExportMd" disabled>导出 Markdown</button>
       <button class="secondary" id="btnExportJson" disabled>导出 JSON</button>
     </div>
@@ -97,6 +98,8 @@
         <button class="tab-btn" data-tab="diff">修复 Diff</button>
         <button class="tab-btn" data-tab="tests">子进程测试回执</button>
         <button class="tab-btn" data-tab="messages">Agent 消息日志</button>
+        <button class="tab-btn" data-tab="manifest">SHA-256 清单</button>
+        <button class="tab-btn" data-tab="lessons">经验记忆</button>
         <button class="tab-btn" data-tab="report">Markdown 报告</button>
       </div>
       <div id="tabContent"><pre>点击左侧「运行工作流」查看结果。</pre></div>

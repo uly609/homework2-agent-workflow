@@ -48,6 +48,13 @@
         `${m.sequence}. [${m.sender} -> ${m.recipient}] ${m.kind} ${JSON.stringify(m.payload)}`
       ).join('\n');
       el.innerHTML = `<pre>${esc(lines)}</pre>`;
+    } else if (activeTab === 'manifest') {
+      const m = currentRun.manifest;
+      el.innerHTML = `<pre>${esc(m ? JSON.stringify(m, null, 2) : '运行多文件项目（顶部绿色按钮）可查看每文件 SHA-256 校验清单。')}</pre>`;
+    } else if (activeTab === 'lessons') {
+      fetch('/api/lessons').then((r) => r.json()).then((d) => {
+        el.innerHTML = `<pre>${esc(JSON.stringify(d, null, 2))}</pre>`;
+      });
     } else if (activeTab === 'report') {
       el.innerHTML = `<pre>${esc(currentRun.report_markdown || '等待工作流完成后生成报告。')}</pre>`;
     }
@@ -98,6 +105,40 @@
   }
 
   $('btnLoadScenario').addEventListener('click', () => applyScenario($('scenarioSelect').value));
+  $('btnMultiFileDemo').addEventListener('click', async () => {
+    $('btnMultiFileDemo').disabled = true;
+    try {
+      const res = await fetch('/api/workspace-demo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ respect_lessons: true }),
+      });
+      const data = await res.json();
+      if (!res.ok) alert(data.error || '运行失败');
+      else {
+        currentRun = {
+          ...data,
+          node_statuses: {
+            review_agent: 'passed',
+            fix_agent: data.rolled_back ? 'rolled_back' : (data.patches?.length ? 'passed' : 'skipped'),
+            verify_agent: data.parallel_gates?.dynamic_gate?.ok ? 'passed' : 'failed',
+            report_agent: 'passed',
+          },
+          review_runs: [],
+          messages: [],
+        };
+        renderStepper(currentRun.node_statuses);
+        $('approvalBox').style.display = 'none';
+        $('btnExportMd').disabled = false;
+        $('btnExportJson').disabled = false;
+        activeTab = 'report';
+        document.querySelectorAll('.tab-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === 'report'));
+        renderTab();
+      }
+    } finally {
+      $('btnMultiFileDemo').disabled = false;
+    }
+  });
   $('btnRun').addEventListener('click', async () => {
     $('btnRun').disabled = true;
     try {

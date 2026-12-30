@@ -6,16 +6,19 @@ import json
 import sys
 from pathlib import Path
 
-from app.workflow import WorkflowConfig, WorkflowEngine, load_workflow_config
+from app.workflow import MultiFileWorkflowRunner, WorkflowConfig, WorkflowEngine, load_workflow_config
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Homework 2: 4-Agent Code Review, Safe Fix & Verification Workflow")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--file", type=Path, help="Python file to review, safely patch, and verify")
+    mode.add_argument("--dir", type=Path, help="Multi-file Python project directory (isolated temp copy + parallel gates)")
     mode.add_argument("--code", help="Python source code as inline text")
     mode.add_argument("--resume", metavar="WORKFLOW_ID", help="Resume a paused manual-approval workflow run")
     parser.add_argument("--tests", type=Path, help="Optional unittest Python file executed by VerifyAgent in isolation")
+    parser.add_argument("--lessons", type=Path, default=Path(".homework2/lessons.json"), help="Path to lessons memory JSON")
+    parser.add_argument("--respect-lessons", action="store_true", help="Skip auto-fix rules previously linked to rollbacks")
     parser.add_argument("--config", help="Preset name (default|strict_manual|review_only) or path to YAML/JSON config")
     parser.add_argument("--approval", choices=("auto", "manual"), help="Override approval policy")
     parser.add_argument("--workflow-id", default=None)
@@ -95,6 +98,27 @@ def main() -> int:
             test_timeout_sec=cfg.test_timeout_sec,
             rollback_on_test_failure=cfg.rollback_on_test_failure,
         )
+
+    if args.dir is not None:
+        if not args.dir.is_dir():
+            print(f"Error: directory not found: {args.dir}", file=sys.stderr)
+            return 2
+        runner = MultiFileWorkflowRunner(
+            config=cfg,
+            lessons_path=args.lessons,
+            respect_lessons=args.respect_lessons,
+        )
+        summary = runner.run_on_directory(args.dir, workflow_id=args.workflow_id)
+        fmt = "json" if args.as_json else args.format
+        if fmt == "json":
+            rendered = json.dumps(summary, ensure_ascii=False, indent=2)
+        else:
+            rendered = summary["report_markdown"]
+        if args.output is not None:
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            args.output.write_text(rendered, encoding="utf-8")
+        print(rendered)
+        return 0
 
     engine = WorkflowEngine(store_path=args.store, max_rounds=args.max_rounds, config=cfg)
 
