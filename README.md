@@ -1,36 +1,10 @@
-# HW2：多 Agent 代码审查、安全修复与验证工作流
+# HW2：Python 代码审查、安全修复与验证工作流
 
 [![CI](https://github.com/uly609/homework2-agent-workflow/actions/workflows/ci.yml/badge.svg)](https://github.com/uly609/homework2-agent-workflow/actions/workflows/ci.yml)
 
-这是一个基于 HW1 审查引擎扩展的多 Agent 协作工作流（CLI + 本地 Web 工作台）。四个职责独立的 Agent 围绕同一份共享状态协作：先做 AST 静态审查，再生成受限补丁（可选暂停等待人工审批），接着在隔离子进程里并行跑静态复核与真实单元测试（改坏测试自动回滚并沉淀失败经验），最后输出 Markdown 审计报告与 SHA-256 交付清单。
+把代码审查、受限补丁、单测验证和报告生成拆成四个独立角色顺序协作，提供命令行和本机网页两种入口。补丁只在明确安全的范围内修改，支持先暂停看 Diff 再人工决定是否放行；如果外部单元测试跑挂，会自动把代码回滚到修改前，并记录触发回滚的规则供下次参考。
 
-[架构与状态设计](docs/design.md) · [开发记录与实测复盘](docs/eval-notes.md) · [早期终端演示录屏](demo-video.mp4)
-
-![HW2 人工审批门与 Unified Diff 预览](docs/images/webui-approval-gate.png)
-
-![HW2 多文件项目并行门禁与审计报告](docs/images/webui-multifile-report.png)
-
-## 工作流架构
-
-```mermaid
-flowchart LR
-    A[单文件 / 多文件目录 + YAML 配置] --> B[1. ReviewAgent\nAST 静态审查 PY001-PY008]
-    B --> C[2. FixAgent\n受限补丁 + AST 语法护栏]
-    C --> D{审批策略 manual?}
-    D -- 是 --> E[暂停 awaiting_approval\n持久化至 runs.json]
-    E -->|批准| F
-    D -- 否 --> F[3. VerifyAgent 并行双门禁\n静态复核 ∥ 隔离子进程 unittest]
-    F -->|测试失败| R[原子回滚 + 写入 lessons.json]
-    F -->|通过| G[4. ReportAgent\nMarkdown 报告 + SHA-256 清单]
-    R --> G
-```
-
-| 能力模块 | 实现内容 | 对应测试 |
-| :--- | :--- | :--- |
-| **4-Agent 协作与可插拔节点** | `ReviewAgent` / `FixAgent` / `VerifyAgent` / `ReportAgent`，支持构造注入替换 | `test_homework2_workflow.py` / `test_workflow_extensions.py` |
-| **人工审批门与持久化** | `manual` 模式暂停并落盘 `.homework2/runs.json`，支持 Web/CLI 审批续跑 | `test_approval_and_verify.py` / `test_web_workbench.py` |
-| **多文件隔离 + 并行双门禁** | 拷贝至临时目录，并行执行静态 AST 门禁与 `unittest discover`，失败整批回滚 | `test_multifile_workspace.py` |
-| **经验防复发 + SHA-256 清单** | 回滚规则写入 `lessons.json` 下次可跳过；输出每文件 SHA-256 校验清单 | `test_lessons_and_manifest.py` |
+![本机工作台：人工审批与 Diff 预览](docs/images/webui-approval-gate.png)
 
 ## 快速运行
 
@@ -38,15 +12,14 @@ flowchart LR
 
 ```bash
 python3 -m pip install -r requirements.txt
-
-# 方式一：打开本地 Web 工作台（内置 3 个可一键复现的场景）
 PYTHONPATH=backend python3 scripts/workflow_web.py --open-browser
 ```
 
-浏览器打开 http://127.0.0.1:8770 ，可以直接切换三个预置场景：
-1. **自动修复 + 单测验真**：裸 `except:` 自动收敛为 `except Exception:`，隔离子进程跑通 `unittest` 后复审清零。
-2. **混合风险 + 人工审批门**：`manual` 模式下暂停展示补丁 Diff，源码在批准前不改动；高危 `eval` 和可变默认参数留给人工处理。
-3. **测试失败自动回滚**：刻意构造依赖 `target.os` 的单测，演示自动删掉 `import os` 触发测试失败后立刻回滚补丁。
+打开 http://127.0.0.1:8770 后，可以在左上角切换三个预置场景，或者点顶部绿色按钮运行内置的多文件账本示例（`examples/mini_ledger/`）：
+
+1. 场景 1：把裸 `except:` 收敛成 `except Exception:`，并在隔离子进程里跑通 `unittest`。
+2. 场景 2：开启 `manual` 审批门，生成补丁后先暂停展示 Diff，人工点批准或拒绝后再往下走；`eval` 和可变默认参数留给人工处理。
+3. 场景 3：用一条故意依赖 `target.os` 的单测演示删除 `import os` 触发失败后的自动回滚。
 
 ## 命令行用法
 
