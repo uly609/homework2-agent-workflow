@@ -43,7 +43,7 @@ PYTHONPATH=backend python3 scripts/homework2_workflow.py \
   --resume demo-manual --approve --feedback "确认仅修改裸 except 和未用 import" --format markdown
 ```
 
-也支持直接传入 `--code`，以及通过 `CODE_AGENT_API_URL` / `CODE_AGENT_API_KEY` / `CODE_AGENT_MODEL` 接入兼容 OpenAI Chat Completions 的在线模型；未配置密钥时全程离线确定性运行。
+也支持直接传入 `--code`，以及通过 `CODE_AGENT_PROVIDER=agy`（本机 Antigravity CLI）、`CODE_AGENT_PROVIDER=codex`（本机 Codex CLI）或 `CODE_AGENT_API_URL` / `CODE_AGENT_API_KEY` / `CODE_AGENT_MODEL` 接入在线模型；未配置时全程离线确定性运行。
 
 ## 自动化测试
 

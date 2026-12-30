@@ -3,6 +3,9 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
+import subprocess
+import tempfile
 import time
 from dataclasses import dataclass
 from urllib import request
@@ -108,7 +111,115 @@ class OpenAICompatibleCodeAgentProvider(CodeAgentProvider):
         raise CodeAgentProviderError(f"provider failed after bounded retries: {last_error}")
 
 
+class AntigravityCLIProvider(CodeAgentProvider):
+    """Use an existing local Antigravity CLI (`agy`) login in sandboxed print mode."""
+
+    @staticmethod
+    def _resolve_executable() -> str | None:
+        found = shutil.which("agy")
+        if found:
+            return found
+        fallback = os.path.expanduser("~/.local/bin/agy")
+        return fallback if os.path.isfile(fallback) and os.access(fallback, os.X_OK) else None
+
+    async def complete(self, prompt: str) -> ProviderReply:
+        return await asyncio.to_thread(self._complete_sync, prompt)
+
+    def _complete_sync(self, prompt: str) -> ProviderReply:
+        executable = self._resolve_executable()
+        if not executable:
+            raise CodeAgentProviderError("Antigravity CLI unavailable")
+        args = [
+            executable,
+            "--print",
+            "--output-format",
+            "text",
+            "--sandbox",
+            "--disable-slash-commands",
+            "--effort",
+            "low",
+        ]
+        model = os.getenv("CODE_AGENT_AGY_MODEL", "").strip()
+        if model:
+            args.extend(["--model", model])
+        safe_env = {
+            k: os.environ[k]
+            for k in ("PATH", "HOME", "USER", "LANG", "TMPDIR", "SYSTEMROOT", "LOCALAPPDATA")
+            if k in os.environ
+        }
+        try:
+            with tempfile.TemporaryDirectory(prefix="hw2-agy-") as directory:
+                result = subprocess.run(
+                    args,
+                    input="你是严格、简洁的 Python 代码审查助手。\n" + prompt,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                    cwd=directory,
+                    env=safe_env,
+                    timeout=90,
+                    encoding="utf-8",
+                    check=False,
+                )
+        except (subprocess.TimeoutExpired, OSError, UnicodeError) as exc:
+            raise CodeAgentProviderError(f"Antigravity CLI failed: {exc}") from exc
+        if result.returncode or not result.stdout.strip():
+            raise CodeAgentProviderError("Antigravity CLI returned no output")
+        return ProviderReply(content=result.stdout.strip(), degraded=False, provider="antigravity_cli")
+
+
+class CodexCLIProvider(CodeAgentProvider):
+    """Use an existing local Codex CLI login in read-only sandbox mode."""
+
+    async def complete(self, prompt: str) -> ProviderReply:
+        return await asyncio.to_thread(self._complete_sync, prompt)
+
+    def _complete_sync(self, prompt: str) -> ProviderReply:
+        executable = shutil.which("codex")
+        if not executable:
+            raise CodeAgentProviderError("Codex CLI unavailable")
+        args = [
+            executable,
+            "exec",
+            "--ephemeral",
+            "--ignore-user-config",
+            "--sandbox",
+            "read-only",
+            "--skip-git-repo-check",
+            "-",
+        ]
+        safe_env = {
+            k: os.environ[k]
+            for k in ("PATH", "HOME", "USER", "LANG", "TMPDIR", "CODEX_HOME", "SYSTEMROOT", "LOCALAPPDATA")
+            if k in os.environ
+        }
+        try:
+            with tempfile.TemporaryDirectory(prefix="hw2-codex-") as directory:
+                result = subprocess.run(
+                    args,
+                    input="你是严格、简洁的 Python 代码审查助手。\n" + prompt,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                    cwd=directory,
+                    env=safe_env,
+                    timeout=90,
+                    encoding="utf-8",
+                    check=False,
+                )
+        except (subprocess.TimeoutExpired, OSError, UnicodeError) as exc:
+            raise CodeAgentProviderError(f"Codex CLI failed: {exc}") from exc
+        if result.returncode or not result.stdout.strip():
+            raise CodeAgentProviderError("Codex CLI returned no output")
+        return ProviderReply(content=result.stdout.strip(), degraded=False, provider="codex_cli")
+
+
 def build_provider() -> CodeAgentProvider:
+    mode = os.getenv("CODE_AGENT_PROVIDER", "").strip().lower()
+    if mode in {"agy", "antigravity"}:
+        return AntigravityCLIProvider()
+    if mode == "codex":
+        return CodexCLIProvider()
+    if mode == "offline":
+        return FakeCodeAgentProvider()
     url = os.getenv("CODE_AGENT_API_URL", "").strip()
     key = os.getenv("CODE_AGENT_API_KEY", "").strip()
     model = os.getenv("CODE_AGENT_MODEL", "qwen-plus").strip()
