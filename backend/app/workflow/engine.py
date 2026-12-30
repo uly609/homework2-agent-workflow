@@ -20,6 +20,11 @@ class WorkflowEngine:
         store_path: Path | None = None,
         max_rounds: int | None = None,
         config: str | Path | WorkflowConfig | None = None,
+        *,
+        reviewer: ReviewAgent | None = None,
+        fixer: FixAgent | None = None,
+        verifier: VerifyAgent | None = None,
+        reporter: ReportAgent | None = None,
     ) -> None:
         base_cfg = load_workflow_config(config)
         if max_rounds is not None:
@@ -33,10 +38,10 @@ class WorkflowEngine:
                 rollback_on_test_failure=base_cfg.rollback_on_test_failure,
             )
         self.config = base_cfg
-        self.reviewer = ReviewAgent(memory_path)
-        self.fixer = FixAgent()
-        self.verifier = VerifyAgent()
-        self.reporter = ReportAgent()
+        self.reviewer = reviewer if reviewer is not None else ReviewAgent(memory_path)
+        self.fixer = fixer if fixer is not None else FixAgent()
+        self.verifier = verifier if verifier is not None else VerifyAgent()
+        self.reporter = reporter if reporter is not None else ReportAgent()
         self.store = WorkflowRunStore(store_path or Path(".homework2/runs.json"))
 
     async def run(
@@ -107,7 +112,9 @@ class WorkflowEngine:
             return self._finalize(state)
 
         state.status = "running"
-        await self._apply_verify_and_rereview(state, cfg, proposal, state.rounds_executed)
+        rolled_back = await self._apply_verify_and_rereview(state, cfg, proposal, state.rounds_executed)
+        if rolled_back:
+            return self._finalize(state)
         if state.rounds_executed < cfg.max_rounds and state.review_runs[-1].issues:
             return await self._continue_fix_loop(state, cfg, start_round=state.rounds_executed + 1)
         return self._finalize(state)

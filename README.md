@@ -46,10 +46,33 @@ PYTHONPATH=backend python3 scripts/homework2_workflow.py \
 PYTHONPATH=backend python3 -m pytest backend/tests -v
 ```
 
-测试拆分为 6 个模块文件，覆盖工作流主循环、YAML/JSON 配置解析、人工审批暂停与恢复、子进程单测超时与自动回滚、持久化存储损坏恢复、指标统计、Web HTTP 接口与 CLI。
+测试拆分为 7 个模块文件，覆盖工作流主循环、YAML/JSON 配置解析、人工审批暂停与恢复、子进程单测超时与自动回滚、持久化存储损坏恢复、指标统计、Web HTTP 接口与 CLI。
 
 ## 相关文档
 
 - [架构与状态设计](docs/design.md)
 - [开发记录与实测复盘](docs/eval-notes.md)
 - [早期终端演示录屏](demo-video.mp4)
+
+## 自定义工作流节点
+
+四个角色支持可插拔实现。通过构造参数 reviewer、fixer、verifier、reporter 替换对应对象，保留原有状态传递和审批顺序。例如，在标准报告末尾增加审批次数：
+
+```python
+from app.workflow.agents import ReportAgent
+from app.workflow.engine import WorkflowEngine
+
+class AuditReporter(ReportAgent):
+    def run(self, state):
+        super().run(state)
+        state.report_markdown += f"审批次数：{len(state.approval_history)}\n"
+
+engine = WorkflowEngine(reporter=AuditReporter())
+print(engine.run_sync("value = 42").state.report_markdown)
+```
+
+恢复运行时需重新传入自定义对象。配置文件只保存数据，不加载任意 Python 类。此机制可以更换节点实现，执行顺序仍由引擎控制。
+
+## 人工批准后的回滚
+
+审批通过后若补丁造成单测失败，启用回滚时立即恢复源码并生成报告，避免再次请求审批相同补丁。completed 表示流程结束，是否通过请看 verification_passed。运行测试会执行提供的代码，子进程不是安全沙箱，只使用受信任的源码和测试。
