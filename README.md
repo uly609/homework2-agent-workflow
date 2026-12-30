@@ -2,7 +2,35 @@
 
 [![CI](https://github.com/uly609/homework2-agent-workflow/actions/workflows/ci.yml/badge.svg)](https://github.com/uly609/homework2-agent-workflow/actions/workflows/ci.yml)
 
-这是一个基于 HW1 审查引擎扩展的多 Agent 协作工作流（CLI + 本地 Web 工作台）。四个职责独立的 Agent 围绕同一份共享状态顺序协作：先做 AST 静态审查，再生成受限补丁（可选暂停等待人工审批），接着在隔离子进程里跑真实单元测试（改坏测试自动回滚），最后复审并输出 Markdown 审计报告。
+这是一个基于 HW1 审查引擎扩展的多 Agent 协作工作流（CLI + 本地 Web 工作台）。四个职责独立的 Agent 围绕同一份共享状态协作：先做 AST 静态审查，再生成受限补丁（可选暂停等待人工审批），接着在隔离子进程里并行跑静态复核与真实单元测试（改坏测试自动回滚并沉淀失败经验），最后输出 Markdown 审计报告与 SHA-256 交付清单。
+
+[架构与状态设计](docs/design.md) · [开发记录与实测复盘](docs/eval-notes.md) · [早期终端演示录屏](demo-video.mp4)
+
+![HW2 人工审批门与 Unified Diff 预览](docs/images/webui-approval-gate.png)
+
+![HW2 多文件项目并行门禁与审计报告](docs/images/webui-multifile-report.png)
+
+## 工作流架构
+
+```mermaid
+flowchart LR
+    A[单文件 / 多文件目录 + YAML 配置] --> B[1. ReviewAgent\nAST 静态审查 PY001-PY008]
+    B --> C[2. FixAgent\n受限补丁 + AST 语法护栏]
+    C --> D{审批策略 manual?}
+    D -- 是 --> E[暂停 awaiting_approval\n持久化至 runs.json]
+    E -->|批准| F
+    D -- 否 --> F[3. VerifyAgent 并行双门禁\n静态复核 ∥ 隔离子进程 unittest]
+    F -->|测试失败| R[原子回滚 + 写入 lessons.json]
+    F -->|通过| G[4. ReportAgent\nMarkdown 报告 + SHA-256 清单]
+    R --> G
+```
+
+| 能力模块 | 实现内容 | 对应测试 |
+| :--- | :--- | :--- |
+| **4-Agent 协作与可插拔节点** | `ReviewAgent` / `FixAgent` / `VerifyAgent` / `ReportAgent`，支持构造注入替换 | `test_homework2_workflow.py` / `test_workflow_extensions.py` |
+| **人工审批门与持久化** | `manual` 模式暂停并落盘 `.homework2/runs.json`，支持 Web/CLI 审批续跑 | `test_approval_and_verify.py` / `test_web_workbench.py` |
+| **多文件隔离 + 并行双门禁** | 拷贝至临时目录，并行执行静态 AST 门禁与 `unittest discover`，失败整批回滚 | `test_multifile_workspace.py` |
+| **经验防复发 + SHA-256 清单** | 回滚规则写入 `lessons.json` 下次可跳过；输出每文件 SHA-256 校验清单 | `test_lessons_and_manifest.py` |
 
 ## 快速运行
 
