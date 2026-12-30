@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Optional
 
 from app.code_agent.schemas import CodeAgentResponse
 
@@ -25,23 +25,34 @@ class WorkflowState:
     messages: list[WorkflowMessage] = field(default_factory=list)
     patches: list[dict[str, Any]] = field(default_factory=list)
     review_runs: list[CodeAgentResponse] = field(default_factory=list)
+    rounds_executed: int = 0
+    verification_passed: bool = False
+    report_markdown: str = ""
     status: str = "created"
-    error: str | None = None
+    error: Optional[str] = None
 
     def send(self, sender: str, recipient: str, kind: str, payload: dict[str, Any]) -> None:
-        self.messages.append(WorkflowMessage(
-            sequence=len(self.messages) + 1, sender=sender, recipient=recipient,
-            kind=kind, payload=payload,
-        ))
+        self.messages.append(
+            WorkflowMessage(
+                sequence=len(self.messages) + 1,
+                sender=sender,
+                recipient=recipient,
+                kind=kind,
+                payload=payload,
+            )
+        )
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "workflow_id": self.workflow_id,
             "status": self.status,
+            "rounds_executed": self.rounds_executed,
+            "verification_passed": self.verification_passed,
             "original_code": self.original_code,
             "final_code": self.current_code,
             "patches": self.patches,
             "review_runs": [r.model_dump(mode="json") for r in self.review_runs],
+            "report_markdown": self.report_markdown,
             "messages": [asdict(m) for m in self.messages],
             "error": self.error,
         }
