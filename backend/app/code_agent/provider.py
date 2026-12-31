@@ -131,7 +131,6 @@ class AntigravityCLIProvider(CodeAgentProvider):
             raise CodeAgentProviderError("Antigravity CLI unavailable")
         args = [
             executable,
-            "--print",
             "--output-format",
             "text",
             "--sandbox",
@@ -142,6 +141,7 @@ class AntigravityCLIProvider(CodeAgentProvider):
         model = os.getenv("CODE_AGENT_AGY_MODEL", "").strip()
         if model:
             args.extend(["--model", model])
+        args.append(f"--print=你是严格、简洁的 Python 代码审查助手。\n{prompt}")
         safe_env = {
             k: os.environ[k]
             for k in ("PATH", "HOME", "USER", "LANG", "TMPDIR", "SYSTEMROOT", "LOCALAPPDATA")
@@ -151,7 +151,6 @@ class AntigravityCLIProvider(CodeAgentProvider):
             with tempfile.TemporaryDirectory(prefix="hw2-agy-") as directory:
                 result = subprocess.run(
                     args,
-                    input="你是严格、简洁的 Python 代码审查助手。\n" + prompt,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.DEVNULL,
                     cwd=directory,
@@ -162,9 +161,14 @@ class AntigravityCLIProvider(CodeAgentProvider):
                 )
         except (subprocess.TimeoutExpired, OSError, UnicodeError) as exc:
             raise CodeAgentProviderError(f"Antigravity CLI failed: {exc}") from exc
-        if result.returncode or not result.stdout.strip():
+        text = result.stdout.strip()
+        if text.startswith("```"):
+            lines = text.splitlines()
+            if len(lines) >= 3 and lines[-1].strip() == "```":
+                text = "\n".join(lines[1:-1]).strip()
+        if result.returncode or not text:
             raise CodeAgentProviderError("Antigravity CLI returned no output")
-        return ProviderReply(content=result.stdout.strip(), degraded=False, provider="antigravity_cli")
+        return ProviderReply(content=text, degraded=False, provider="antigravity_cli")
 
 
 class CodexCLIProvider(CodeAgentProvider):

@@ -34,6 +34,6 @@ async def test_hw2_antigravity_cli_provider_transport(monkeypatch) -> None:
     reply = await AntigravityCLIProvider().complete("review prompt")
     args = execute.call_args.args[0]
     opts = execute.call_args.kwargs
-    assert "--print" in args and "--sandbox" in args
+    assert "--sandbox" in args and any(a.startswith("--print=") and "review prompt" in a for a in args)
     assert "CODE_AGENT_API_KEY" not in opts["env"]
     assert reply.provider == "antigravity_cli" and reply.degraded is False
