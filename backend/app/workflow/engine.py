@@ -8,11 +8,14 @@ from pathlib import Path
 from app.workflow.agents import FixAgent, ReportAgent, ReviewAgent, VerifyAgent
 from app.workflow.config import WorkflowConfig, load_workflow_config
 from app.workflow.models import WorkflowResult, WorkflowState
+from app.workflow.registry import AgentRegistry, build_default_registry
 from app.workflow.store import WorkflowRunStore
+
+_CORE_STAGES = frozenset({"review", "fix", "verify", "report"})
 
 
 class WorkflowEngine:
-    """4-Agent workflow: ReviewAgent -> FixAgent (+ optional human approval) -> VerifyAgent (+ rollback) -> ReportAgent."""
+    """Declarative multi-Agent workflow supporting pluggable stages, approval gates, and rollback."""
 
     def __init__(
         self,
@@ -25,6 +28,7 @@ class WorkflowEngine:
         fixer: FixAgent | None = None,
         verifier: VerifyAgent | None = None,
         reporter: ReportAgent | None = None,
+        registry: AgentRegistry | None = None,
     ) -> None:
         base_cfg = load_workflow_config(config)
         if max_rounds is not None:
@@ -36,13 +40,39 @@ class WorkflowEngine:
                 run_tests=base_cfg.run_tests,
                 test_timeout_sec=base_cfg.test_timeout_sec,
                 rollback_on_test_failure=base_cfg.rollback_on_test_failure,
+                rollback_on_static_regression=base_cfg.rollback_on_static_regression,
+                stages=base_cfg.stages,
             )
         self.config = base_cfg
         self.reviewer = reviewer if reviewer is not None else ReviewAgent(memory_path)
         self.fixer = fixer if fixer is not None else FixAgent()
         self.verifier = verifier if verifier is not None else VerifyAgent()
         self.reporter = reporter if reporter is not None else ReportAgent()
+        self.registry = registry if registry is not None else build_default_registry()
         self.store = WorkflowRunStore(store_path or Path(".homework2/runs.json"))
+
+    async def _run_custom_stages(self, state: WorkflowState, stage_names: list[str]) -> bool:
+        """Execute declarative registered stages; returns True if any stage marks itself 'blocked'."""
+        for stage in stage_names:
+            if stage in _CORE_STAGES:
+                continue
+            if not self.registry.has(stage):
+                raise KeyError(f"declarative stage is not registered: {stage}")
+            state.send("workflow", stage, "stage_requested", {"stage": stage})
+            await self.registry.run_stage(stage, state)
+            if state.node_statuses.get(stage) == "blocked":
+                state.send("workflow", "workflow", "stage_blocked_fix", {"stage": stage})
+                return True
+        return False
+
+    @staticmethod
+    def _split_custom_stages(stages: tuple[str, ...]) -> tuple[list[str], list[str]]:
+        """Partition custom stages into pre-fix (between review and fix/report) and post-fix (before report)."""
+        fix_idx = stages.index("fix") if "fix" in stages else stages.index("report")
+        report_idx = stages.index("report")
+        pre_fix = [s for s in stages[:fix_idx] if s not in _CORE_STAGES]
+        post_fix = [s for s in stages[fix_idx:report_idx] if s not in _CORE_STAGES]
+        return pre_fix, post_fix
 
     async def run(
         self,
@@ -64,12 +94,19 @@ class WorkflowEngine:
         )
 
         # Optional baseline subprocess test check before any edits
-        if cfg.run_tests and test_code and test_code.strip():
+        if cfg.run_tests and "verify" in cfg.stages and test_code and test_code.strip():
             state.send("workflow", "verify_agent", "verify_requested", {"phase": "baseline"})
             self.verifier.run(state, phase="baseline", timeout_sec=cfg.test_timeout_sec)
 
         state.send("workflow", "review_agent", "review_requested", {"source": "original_code", "round": 1})
         await self.reviewer.run(state)
+
+        pre_fix, post_fix = self._split_custom_stages(cfg.stages)
+        blocked = await self._run_custom_stages(state, pre_fix)
+        if blocked or "fix" not in cfg.stages:
+            state.node_statuses["fix_agent"] = "skipped"
+            await self._run_custom_stages(state, post_fix)
+            return self._finalize(state)
 
         return await self._continue_fix_loop(state, cfg, start_round=1)
 
@@ -88,6 +125,8 @@ class WorkflowEngine:
             run_tests=bool(state.config.get("run_tests", True)),
             test_timeout_sec=float(state.config.get("test_timeout_sec", 8.0)),
             rollback_on_test_failure=bool(state.config.get("rollback_on_test_failure", True)),
+            rollback_on_static_regression=bool(state.config.get("rollback_on_static_regression", False)),
+            stages=tuple(state.config.get("stages", ("review", "fix", "verify", "report"))),
         )
 
         proposal = state.pending_patch
@@ -107,16 +146,20 @@ class WorkflowEngine:
             {"approved": bool(approved), "feedback": feedback.strip(), "round": state.rounds_executed},
         )
 
+        _, post_fix = self._split_custom_stages(cfg.stages)
         if not approved:
             state.node_statuses["fix_agent"] = "skipped"
+            await self._run_custom_stages(state, post_fix)
             return self._finalize(state)
 
         state.status = "running"
         rolled_back = await self._apply_verify_and_rereview(state, cfg, proposal, state.rounds_executed)
         if rolled_back:
+            await self._run_custom_stages(state, post_fix)
             return self._finalize(state)
         if state.rounds_executed < cfg.max_rounds and state.review_runs[-1].issues:
             return await self._continue_fix_loop(state, cfg, start_round=state.rounds_executed + 1)
+        await self._run_custom_stages(state, post_fix)
         return self._finalize(state)
 
     async def _continue_fix_loop(self, state: WorkflowState, cfg: WorkflowConfig, start_round: int) -> WorkflowResult:
@@ -164,6 +207,8 @@ class WorkflowEngine:
             if rolled_back:
                 break
 
+        _, post_fix = self._split_custom_stages(cfg.stages)
+        await self._run_custom_stages(state, post_fix)
         return self._finalize(state)
 
     async def _apply_verify_and_rereview(
@@ -175,10 +220,12 @@ class WorkflowEngine:
     ) -> bool:
         before_code = state.current_code
         before_patch_count = len(state.patches)
+        before_issues = state.review_runs[-1].issues
+        before_error_count = sum(1 for i in before_issues if i.severity == "error")
         self.fixer.apply_proposal(state, proposal)
 
         # Real subprocess test verification + automatic rollback if patch regresses tests
-        if cfg.run_tests:
+        if cfg.run_tests and "verify" in cfg.stages:
             state.send("workflow", "verify_agent", "verify_requested", {"phase": f"round_{round_idx}_post_patch"})
             receipt = self.verifier.run(state, phase=f"round_{round_idx}_post_patch", timeout_sec=cfg.test_timeout_sec)
             if receipt["executed"] and not receipt["ok"] and cfg.rollback_on_test_failure:
@@ -195,6 +242,26 @@ class WorkflowEngine:
 
         state.send("workflow", "review_agent", "review_requested", {"source": "patched_code", "round": round_idx + 1})
         await self.reviewer.run(state)
+
+        # Optional static-regression rollback gate
+        if cfg.rollback_on_static_regression:
+            after_issues = state.review_runs[-1].issues
+            after_error_count = sum(1 for i in after_issues if i.severity == "error")
+            if len(after_issues) > len(before_issues) or after_error_count > before_error_count:
+                state.current_code = before_code
+                state.patches = state.patches[:before_patch_count]
+                state.node_statuses["fix_agent"] = "rolled_back"
+                state.send(
+                    "workflow",
+                    "fix_agent",
+                    "patch_rolled_back_static_regression",
+                    {
+                        "round": round_idx,
+                        "before_issues": len(before_issues),
+                        "after_issues": len(after_issues),
+                    },
+                )
+                return True
         return False
 
     def _finalize(self, state: WorkflowState) -> WorkflowResult:

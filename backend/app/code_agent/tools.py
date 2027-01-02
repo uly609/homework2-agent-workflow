@@ -165,8 +165,18 @@ def summarize_structure(arguments: dict[str, Any]) -> ToolResult:
     )
 
 
+def _collect_with_managed_calls(tree: ast.AST) -> set[int]:
+    managed: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.With, ast.AsyncWith)):
+            for item in node.items:
+                if isinstance(item.context_expr, ast.Call):
+                    managed.add(id(item.context_expr))
+    return managed
+
+
 def analyze_python(arguments: dict[str, Any]) -> ToolResult:
-    """Perform deterministic AST checks (PY001-PY004, PY008-PY011) that remain useful without an LLM key."""
+    """Perform deterministic AST checks (PY001-PY014) unified with Homework 1."""
 
     code = arguments.get("code")
     if not isinstance(code, str) or not code.strip():
@@ -190,19 +200,105 @@ def analyze_python(arguments: dict[str, Any]) -> ToolResult:
 
     issues: list[CodeIssue] = []
     used_names = _collect_used_names(tree)
+    with_managed_calls = _collect_with_managed_calls(tree)
 
     for node in ast.walk(tree):
-        # PY002: bare except
-        if isinstance(node, ast.ExceptHandler) and node.type is None:
+        # PY002: bare except; PY014: typed except with silent pass
+        if isinstance(node, ast.ExceptHandler):
+            if node.type is None:
+                issues.append(
+                    CodeIssue(
+                        rule_id="PY002",
+                        severity="warning",
+                        line=node.lineno,
+                        message="捕获了所有异常（裸 except），可能吞掉 KeyboardInterrupt/SystemExit 或掩盖真实故障。",
+                        suggestion="捕获具体异常类型（如 ValueError 或 Exception），并保留结构化日志或错误码。",
+                    )
+                )
+            elif len(node.body) == 1 and isinstance(node.body[0], ast.Pass):
+                issues.append(
+                    CodeIssue(
+                        rule_id="PY014",
+                        severity="info",
+                        line=node.lineno,
+                        message="异常处理块仅执行 pass，可能静默吞掉运行期故障。",
+                        suggestion="至少记录结构化日志、计数器或明确注释忽略原因。",
+                    )
+                )
+
+        # PY005: literal division by zero
+        if (
+            isinstance(node, ast.BinOp)
+            and isinstance(node.op, (ast.Div, ast.FloorDiv, ast.Mod))
+            and isinstance(node.right, ast.Constant)
+            and node.right.value == 0
+            and not (
+                isinstance(node.op, ast.Mod)
+                and isinstance(node.left, (ast.Constant, ast.JoinedStr))
+                and isinstance(getattr(node.left, "value", ""), (str, bytes))
+            )
+        ):
             issues.append(
                 CodeIssue(
-                    rule_id="PY002",
-                    severity="warning",
+                    rule_id="PY005",
+                    severity="error",
                     line=node.lineno,
-                    message="捕获了所有异常（裸 except），可能吞掉 KeyboardInterrupt/SystemExit 或掩盖真实故障。",
-                    suggestion="捕获具体异常类型（如 ValueError 或 Exception），并保留结构化日志或错误码。",
+                    message="除数为零，数值运算将触发异常。",
+                    suggestion="检查分母，先处理零值分支。",
                 )
             )
+
+        # PY006: assert on non-empty tuple
+        if (
+            isinstance(node, ast.Assert)
+            and isinstance(node.test, ast.Tuple)
+            and node.test.elts
+            and any(not isinstance(x, ast.Starred) for x in node.test.elts)
+        ):
+            issues.append(
+                CodeIssue(
+                    rule_id="PY006",
+                    severity="warning",
+                    line=node.lineno,
+                    message="assert 检查的是非空元组，条件始终为真。",
+                    suggestion="去掉元组外层括号，使用 assert 条件, 提示信息。",
+                )
+            )
+
+        # PY007: is / is not with literals; PY012: == / != with None
+        if isinstance(node, ast.Compare):
+            if any(
+                isinstance(op, (ast.Is, ast.IsNot))
+                and any(
+                    isinstance(x, ast.Constant)
+                    and type(x.value) in (int, float, str, bytes, complex)
+                    for x in (left, right)
+                )
+                for op, left, right in zip(node.ops, [node.left, *node.comparators], node.comparators)
+            ):
+                issues.append(
+                    CodeIssue(
+                        rule_id="PY007",
+                        severity="warning",
+                        line=node.lineno,
+                        message="使用对象身份比较数值或字符串字面量，结果可能不符合预期。",
+                        suggestion="比较值请用 == 或 !=，比较 None 时保留 is。",
+                    )
+                )
+            if any(
+                isinstance(op, (ast.Eq, ast.NotEq))
+                and any(isinstance(x, ast.Constant) and x.value is None for x in (left, right))
+                for op, left, right in zip(node.ops, [node.left, *node.comparators], node.comparators)
+            ):
+                issues.append(
+                    CodeIssue(
+                        rule_id="PY012",
+                        severity="warning",
+                        line=node.lineno,
+                        message="使用 == 或 != 与 None 比较，在自定义 __eq__ 对象上可能产生歧义。",
+                        suggestion="请改用 is None 或 is not None。",
+                    )
+                )
 
         # PY003 & PY008: function checks
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -253,6 +349,16 @@ def analyze_python(arguments: dict[str, Any]) -> ToolResult:
                         suggestion="移除 exec()，改用显式函数分发或受控配置表。",
                     )
                 )
+            elif isinstance(node.func, ast.Name) and node.func.id == "open" and id(node) not in with_managed_calls:
+                issues.append(
+                    CodeIssue(
+                        rule_id="PY013",
+                        severity="warning",
+                        line=node.lineno,
+                        message="调用 open() 未使用 with 上下文管理器，异常时可能造成文件句柄泄漏。",
+                        suggestion="改用 `with open(...) as f:` 确保文件句柄自动关闭。",
+                    )
+                )
             elif isinstance(node.func, ast.Attribute):
                 attr = node.func.attr
                 owner = node.func.value.id if isinstance(node.func.value, ast.Name) else ""
@@ -279,6 +385,16 @@ def analyze_python(arguments: dict[str, Any]) -> ToolResult:
                             line=node.lineno,
                             message=f"pickle.{attr}() 反序列化不可信数据可执行任意代码。",
                             suggestion="改用 JSON 等安全序列化格式，或仅对签名校验通过的数据反序列化。",
+                        )
+                    )
+                elif owner == "os" and attr == "system":
+                    issues.append(
+                        CodeIssue(
+                            rule_id="PY009",
+                            severity="error",
+                            line=node.lineno,
+                            message="os.system() 通过 shell 执行命令，存在命令注入风险。",
+                            suggestion="改用 subprocess.run([...], shell=False, check=True)。",
                         )
                     )
 

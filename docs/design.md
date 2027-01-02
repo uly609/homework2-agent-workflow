@@ -2,7 +2,7 @@
 
 ## 1. 目标与范围
 
-输入 Python 源码和可选单元测试，由四个 Agent 完成审查、有限修复、实际验证和报告。默认离线运行，也可接入在线模型。自动修复只处理两类机械问题，其余留给人工。
+输入 Python 源码和可选单元测试，由四个核心 Agent（及可扩展注册表门禁）完成审查、受限安全修复、实际验证和报告。默认离线运行，也可接入在线模型。自动修复只处理四类确定性安全问题（`PY002`/`PY006`/`PY011`/`PY012`），其余留给人工。
 
 项目有两条执行路径：
 
@@ -122,18 +122,26 @@ flowchart LR
 
 ## 7. 审查规则与修复权限
 
+与 HW1 统一使用 `PY001`–`PY014` 共 14 条规则编号：
+
 | 规则 | 含义 | 自动修复 |
 |---|---|---|
 | PY001 | 语法错误 | 否 |
 | PY002 | 裸 except | 改为 `except Exception:` |
 | PY003 | 可变默认参数 | 否 |
 | PY004 | eval | 否 |
-| PY008 | 函数过长或分支过多 | 否 |
-| PY009 | exec、`shell=True` 或不可信 pickle | 否 |
-| PY010 | 疑似硬编码凭据 | 否 |
+| PY005 | 字面量除数为零 | 否 |
+| PY006 | `assert (cond, msg)` 非空元组断言 | 去掉单行元组外层括号恢复断言生效 |
+| PY007 | 使用 `is`/`is not` 比较字面量 | 否 |
+| PY008 | 函数圈复杂度 >= 8 或超过 45 行 | 否 |
+| PY009 | `exec`、`subprocess(..., shell=True)`、不可信 `pickle`、`os.system` | 否 |
+| PY010 | 疑似硬编码敏感凭据 | 否 |
 | PY011 | 未使用的顶层 import | 仅删除单独一行的 `import x` |
+| PY012 | 使用 `==`/`!=` 比较 `None` | 改为 `is None` / `is not None` |
+| PY013 | 裸 `open()` 未使用 `with` 上下文 | 否 |
+| PY014 | 显式异常类型后的空 `except ...: pass` | 否 |
 
-PY001–PY004 与 HW1 含义相同。HW1 的 PY005–PY007 分别表示字面零除数、元组断言和字面量身份比较，本项目没有启用这三条，因此保留编号不复用。
+PY001–PY014 与 HW1 保持编号和语义一致，自动修复仅在白名单内启用四类确定性规则（`PY002`/`PY006`/`PY011`/`PY012`）。
 
 ## 8. 错误处理与安全边界
 
@@ -176,18 +184,35 @@ PYTHONPATH=backend python3 examples/custom_agent.py
 
 该示例由 `test_extra_agent_joins_review_without_engine_changes` 覆盖。
 
+### 声明式阶段编排与 `AgentRegistry`
+
+除了替换核心角色，还可以通过 [`registry.py`](../backend/app/workflow/registry.py) 注册任意同步或异步阶段，并在 YAML 的 `stages` 字段中声明式编排执行顺序，**无需修改 `WorkflowEngine`**：
+
+- 内置可扩展阶段：`security_gate`（标记 `PY004`/`PY009` 高危执行规则）与 `complexity_gate`（汇总 `PY008` 高复杂度函数）。
+- 自定义阶段若将 `state.node_statuses[stage]` 设为 `"blocked"`，引擎会跳过自动修复并直接进入报告阶段。
+- 参见 [`workflows/declarative_audit.yaml`](../workflows/declarative_audit.yaml) 与 `backend/tests/test_declarative_and_sqlite.py`。
+
+### 持久化与事件回放
+
+`WorkflowRunStore` 默认写入 JSON；当 `--store` 路径以 `.db` / `.sqlite` / `.sqlite3` 结尾时自动切换为 `SQLiteRunStore`，在 `workflow_runs` 与 `workflow_events` 两张表中持久保存完整状态与结构化消息时间线，支持 `--history` 列出历史运行与 `--events <id>` 按序回放。
+
+### 静态回归回滚门禁
+
+配置 `rollback_on_static_regression: true` 后，除单测失败回滚外，若补丁复审后静态问题总数上升或新增 `error` 级规则，同样自动回滚并记录 `patch_rolled_back_static_regression` 事件。
+
 ### 其他扩展
 
 - **替换角色**：传入 `reviewer`、`fixer`、`verifier` 或 `reporter`，保持对应方法的参数和返回值。
-- **调整策略**：复制 `workflows/default.yaml`，修改审批方式、轮次、允许修复的规则和超时。
-- **增加规则**：在 `analyze_python` 中添加问题。若要自动修复，还需在 `FixAgent` 中实现补丁并补充测试。
+- **调整策略**：复制 `workflows/default.yaml` 或 `workflows/declarative_audit.yaml`，修改审批方式、轮次、允许修复的规则（`PY002`/`PY006`/`PY011`/`PY012`）、`stages` 与回滚开关。
+- **增加规则**：在 `analyze_python` 中添加问题（当前已与 HW1 统一为 `PY001`–`PY014`）。若要自动修复，还需在 `FixAgent` 中实现补丁并补充测试。
 
-恢复暂停的运行时，要重新传入自定义对象。四个阶段的先后顺序由引擎固定，增加全新的阶段仍需修改 `WorkflowEngine`。
+恢复暂停的运行时，要重新传入自定义对象和注册表。
 
-## 10. 测试
+## 10. 测试与基准评测
 
 ```bash
 PYTHONPATH=backend python3 -m pytest backend/tests -q
+PYTHONPATH=backend python3 scripts/run_benchmark.py --markdown-out docs/benchmark.md
 ```
 
-共 29 个用例，分布在 10 个文件中，覆盖主流程、审批恢复、超时、回滚、多文件并行检查、经验记录、交付清单、配置、网页接口、CLI 模型和自定义 Agent。
+共 34 个用例，分布在 11 个文件中，覆盖主流程、声明式阶段与 `AgentRegistry`、审批恢复、超时、测试/静态回归双回滚、SQLite 持久化与事件回放、多文件并行检查、经验记录、交付清单、配置、网页接口、CLI 模型和自定义 Agent；另附 10 个端到端离线评测场景（见 [`docs/benchmark.md`](benchmark.md)）。

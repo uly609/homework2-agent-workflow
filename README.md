@@ -10,10 +10,10 @@
 
 | 评分项 | 实现 | 查看位置 |
 |---|---|---|
-| 流程完整性 40% | 审查、修复、测试、复审和报告完整运行，支持分支、循环、并行、审批恢复与回滚 | [快速运行](#快速运行)、[`engine.py`](backend/app/workflow/engine.py) |
-| Agent 协作 30% | 四个角色通过共享状态交换产物，通过有序消息记录交接 | [状态与消息协议](docs/design.md#4-共享状态)、[`models.py`](backend/app/workflow/models.py) |
-| 可扩展性 20% | 角色可替换，策略可配置，附有不改引擎就加入新 Agent 的示例 | [`custom_agent.py`](examples/custom_agent.py)、[扩展说明](docs/design.md#9-如何扩展) |
-| 文档 10% | 流程图、状态字段、消息协议、安全边界和实测复盘 | [设计文档](docs/design.md)、[复盘](docs/eval-notes.md) |
+| 流程完整性 40% | 审查、修复（4 类确定性安全补丁）、测试、复审和报告完整运行，支持声明式阶段、分支、循环、并行、审批恢复与测试/静态回归双回滚 | [快速运行](#快速运行)、[`engine.py`](backend/app/workflow/engine.py) |
+| Agent 协作 30% | 四个核心角色 + 注册表扩展门禁（`security_gate`/`complexity_gate`）通过共享状态交换产物、通过有序消息记录交接，并支持 SQLite 持久化与事件回放 | [状态与消息协议](docs/design.md#4-共享状态)、[`models.py`](backend/app/workflow/models.py)、[`store.py`](backend/app/workflow/store.py) |
+| 可扩展性 20% | 角色可替换、YAML 声明式 `stages` 编排、`AgentRegistry` 注册任意同步/异步阶段，无需修改引擎 | [`registry.py`](backend/app/workflow/registry.py)、[`declarative_audit.yaml`](workflows/declarative_audit.yaml)、[`custom_agent.py`](examples/custom_agent.py) |
+| 文档 10% | 流程图、状态字段、消息协议、安全边界、自动化 Benchmark 评测与实测复盘 | [设计文档](docs/design.md)、[基准评测](docs/benchmark.md)、[复盘](docs/eval-notes.md) |
 
 ```mermaid
 flowchart LR
@@ -61,6 +61,17 @@ PYTHONPATH=backend python3 scripts/homework2_workflow.py \
 
 PYTHONPATH=backend python3 scripts/homework2_workflow.py \
   --resume demo-manual --approve --feedback "确认仅修改裸 except 和未用 import" --format markdown
+
+# 4) 声明式多阶段配置 + SQLite 持久化运行历史与事件时间线回放
+PYTHONPATH=backend python3 scripts/homework2_workflow.py \
+  --file examples/unsafe_example.py \
+  --config workflows/declarative_audit.yaml \
+  --store .homework2/runs.db --workflow-id audit-01
+PYTHONPATH=backend python3 scripts/homework2_workflow.py --history --store .homework2/runs.db
+PYTHONPATH=backend python3 scripts/homework2_workflow.py --events audit-01 --store .homework2/runs.db
+
+# 5) 离线端到端基准评测（10 个场景，输出真实指标）
+PYTHONPATH=backend python3 scripts/run_benchmark.py --markdown-out docs/benchmark.md
 ```
 
 也支持直接传入 `--code`，以及通过 `CODE_AGENT_PROVIDER=agy`（本机 Antigravity CLI）、`CODE_AGENT_PROVIDER=codex`（本机 Codex CLI）或 `CODE_AGENT_API_URL` / `CODE_AGENT_API_KEY` / `CODE_AGENT_MODEL` 接入在线模型；未配置时全程离线确定性运行。
@@ -71,11 +82,12 @@ PYTHONPATH=backend python3 scripts/homework2_workflow.py \
 PYTHONPATH=backend python3 -m pytest backend/tests -v
 ```
 
-29 个测试分布在 10 个文件中，覆盖工作流主循环、多文件隔离副本与并行双门禁、经验记忆防复发、SHA-256 交付校验、YAML/JSON 配置解析、人工审批暂停与恢复、子进程单测超时与自动回滚、Web HTTP 接口与 CLI。
+34 个测试分布在 11 个文件中，覆盖工作流主循环、声明式阶段编排与 `AgentRegistry`、多文件隔离副本与并行双门禁、经验记忆防复发、SHA-256 交付校验、YAML/JSON 配置解析、人工审批暂停与恢复、子进程单测超时与测试/静态回归双回滚、SQLite 持久化与事件回放、Web HTTP 接口与 CLI。
 
 ## 相关文档
 
 - [架构与状态设计](docs/design.md)
+- [基准评测报告](docs/benchmark.md)
 - [开发记录与实测复盘](docs/eval-notes.md)
 - [早期终端演示录屏](demo-video.mp4)
 
@@ -98,7 +110,7 @@ engine = WorkflowEngine(reporter=AuditReporter())
 print(engine.run_sync("value = 42").state.report_markdown)
 ```
 
-恢复运行时需重新传入自定义对象。配置文件只保存数据，不加载任意 Python 类。此机制可以更换节点实现，执行顺序仍由引擎控制。
+恢复运行时需重新传入自定义对象。配置文件只保存数据与已注册阶段名，不加载任意 Python 类。通过 `AgentRegistry.register()` + YAML `stages` 列表即可在不修改 `WorkflowEngine` 的情况下插入或编排自定义阶段（参见 `workflows/declarative_audit.yaml`）。
 
 ## 人工批准后的回滚
 

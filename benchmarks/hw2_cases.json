@@ -1,0 +1,104 @@
+[
+  {
+    "id": "fix_py002_with_tests",
+    "config": "default",
+    "code": "def parse_int(s):\n    try:\n        return int(s)\n    except:\n        return 0\n",
+    "test_code": "import unittest\nimport target\nclass T(unittest.TestCase):\n    def test_ok(self):\n        self.assertEqual(target.parse_int('7'), 7)\n        self.assertEqual(target.parse_int('x'), 0)\n",
+    "expect_status": "completed",
+    "expect_verification_passed": true,
+    "expect_rolled_back": false,
+    "expect_min_patches": 1
+  },
+  {
+    "id": "fix_py006_tuple_assert",
+    "config": "declarative_audit",
+    "code": "def check_positive(n):\n    assert (n > 0, 'must be positive')\n    return n\n",
+    "test_code": "import unittest\nimport target\nclass T(unittest.TestCase):\n    def test_assert(self):\n        self.assertEqual(target.check_positive(2), 2)\n        with self.assertRaises(AssertionError):\n            target.check_positive(0)\n",
+    "expect_status": "completed",
+    "expect_verification_passed": true,
+    "expect_rolled_back": false,
+    "expect_min_patches": 1
+  },
+  {
+    "id": "fix_py011_unused_import",
+    "config": "default",
+    "code": "import json\ndef add(a, b):\n    return a + b\n",
+    "test_code": "import unittest\nimport target\nclass T(unittest.TestCase):\n    def test_add(self):\n        self.assertEqual(target.add(2, 3), 5)\n",
+    "expect_status": "completed",
+    "expect_verification_passed": true,
+    "expect_rolled_back": false,
+    "expect_min_patches": 1
+  },
+  {
+    "id": "fix_py012_eq_none",
+    "config": "declarative_audit",
+    "code": "def is_missing(x):\n    return x == None\n",
+    "test_code": "import unittest\nimport target\nclass T(unittest.TestCase):\n    def test_none(self):\n        self.assertTrue(target.is_missing(None))\n        self.assertFalse(target.is_missing(0))\n",
+    "expect_status": "completed",
+    "expect_verification_passed": true,
+    "expect_rolled_back": false,
+    "expect_min_patches": 1
+  },
+  {
+    "id": "rollback_on_test_regression",
+    "config": "default",
+    "code": "import os\ndef greet():\n    return 'hi'\n",
+    "test_code": "import unittest\nimport target\nclass T(unittest.TestCase):\n    def test_reexport_os(self):\n        self.assertTrue(hasattr(target, 'os'))\n",
+    "expect_status": "completed",
+    "expect_verification_passed": false,
+    "expect_rolled_back": true,
+    "expect_min_patches": 0
+  },
+  {
+    "id": "manual_approval_approve",
+    "config": "strict_manual",
+    "resume_approve": true,
+    "code": "def parse(s):\n    try:\n        return int(s)\n    except:\n        return -1\n",
+    "test_code": null,
+    "expect_status": "completed",
+    "expect_verification_passed": true,
+    "expect_rolled_back": false,
+    "expect_min_patches": 1
+  },
+  {
+    "id": "manual_approval_reject",
+    "config": "strict_manual",
+    "resume_approve": false,
+    "code": "def parse(s):\n    try:\n        return int(s)\n    except:\n        return -1\n",
+    "test_code": null,
+    "expect_status": "completed",
+    "expect_verification_passed": false,
+    "expect_rolled_back": false,
+    "expect_min_patches": 0
+  },
+  {
+    "id": "security_gate_flags_eval",
+    "config": "declarative_audit",
+    "code": "def calc(expr):\n    return eval(expr)\n",
+    "test_code": null,
+    "expect_status": "completed",
+    "expect_verification_passed": false,
+    "expect_rolled_back": false,
+    "expect_min_patches": 0
+  },
+  {
+    "id": "clean_code_noop",
+    "config": "declarative_audit",
+    "code": "def multiply(a: int, b: int) -> int:\n    return a * b\n",
+    "test_code": "import unittest\nimport target\nclass T(unittest.TestCase):\n    def test_mul(self):\n        self.assertEqual(target.multiply(3, 4), 12)\n",
+    "expect_status": "completed",
+    "expect_verification_passed": true,
+    "expect_rolled_back": false,
+    "expect_min_patches": 0
+  },
+  {
+    "id": "multi_rule_combo_fix",
+    "config": "declarative_audit",
+    "code": "import math\ndef check(x):\n    if x == None:\n        return 0\n    try:\n        return int(x)\n    except:\n        return -1\n",
+    "test_code": "import unittest\nimport target\nclass T(unittest.TestCase):\n    def test_check(self):\n        self.assertEqual(target.check(None), 0)\n        self.assertEqual(target.check('9'), 9)\n        self.assertEqual(target.check('bad'), -1)\n",
+    "expect_status": "completed",
+    "expect_verification_passed": true,
+    "expect_rolled_back": false,
+    "expect_min_patches": 3
+  }
+]

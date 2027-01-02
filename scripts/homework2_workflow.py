@@ -16,14 +16,16 @@ def build_parser() -> argparse.ArgumentParser:
     mode.add_argument("--dir", type=Path, help="Multi-file Python project directory (isolated temp copy + parallel gates)")
     mode.add_argument("--code", help="Python source code as inline text")
     mode.add_argument("--resume", metavar="WORKFLOW_ID", help="Resume a paused manual-approval workflow run")
+    mode.add_argument("--history", action="store_true", help="List persisted workflow runs from --store")
+    mode.add_argument("--events", metavar="WORKFLOW_ID", help="Replay persisted agent message events for a run")
     parser.add_argument("--tests", type=Path, help="Optional unittest Python file executed by VerifyAgent in isolation")
     parser.add_argument("--lessons", type=Path, default=Path(".homework2/lessons.json"), help="Path to lessons memory JSON")
     parser.add_argument("--respect-lessons", action="store_true", help="Skip auto-fix rules previously linked to rollbacks")
-    parser.add_argument("--config", help="Preset name (default|strict_manual|review_only) or path to YAML/JSON config")
+    parser.add_argument("--config", help="Preset name (default|strict_manual|review_only|declarative_audit) or path to YAML/JSON config")
     parser.add_argument("--approval", choices=("auto", "manual"), help="Override approval policy")
     parser.add_argument("--workflow-id", default=None)
     parser.add_argument("--max-rounds", type=int, default=None, help="Override maximum fix-and-reverify rounds (1-5)")
-    parser.add_argument("--store", type=Path, default=Path(".homework2/runs.json"), help="Path to run store JSON")
+    parser.add_argument("--store", type=Path, default=Path(".homework2/runs.json"), help="Path to run store (JSON, or SQLite when ending with .db/.sqlite/.sqlite3)")
     parser.add_argument("--approve", action="store_true", help="Approve pending patch when using --resume")
     parser.add_argument("--reject", action="store_true", help="Reject pending patch when using --resume")
     parser.add_argument("--feedback", default="", help="Optional human reviewer feedback for --resume")
@@ -97,7 +99,37 @@ def main() -> int:
             run_tests=cfg.run_tests,
             test_timeout_sec=cfg.test_timeout_sec,
             rollback_on_test_failure=cfg.rollback_on_test_failure,
+            rollback_on_static_regression=cfg.rollback_on_static_regression,
+            stages=cfg.stages,
         )
+
+    if args.history:
+        engine = WorkflowEngine(store_path=args.store, config=cfg)
+        summaries = engine.store.list_summaries()
+        if args.as_json or args.format == "json":
+            print(json.dumps(summaries, ensure_ascii=False, indent=2))
+        else:
+            if not summaries:
+                print("暂无历史运行记录。")
+            for item in summaries:
+                print(
+                    f"- {item['workflow_id']} | status={item['status']} | cfg={item['config_name']} "
+                    f"| patches={item['patch_count']} | remaining={item['remaining_issues']} | ok={item['verification_passed']}"
+                )
+        return 0
+
+    if args.events:
+        engine = WorkflowEngine(store_path=args.store, config=cfg)
+        events = engine.store.list_events(args.events)
+        if not events:
+            print(f"Error: no events found for workflow_id={args.events}", file=sys.stderr)
+            return 2
+        if args.as_json or args.format == "json":
+            print(json.dumps(events, ensure_ascii=False, indent=2))
+        else:
+            for ev in events:
+                print(f"{ev['sequence']}. {ev['sender']} -> {ev['recipient']} [{ev['kind']}] {json.dumps(ev['payload'], ensure_ascii=False)}")
+        return 0
 
     if args.dir is not None:
         if not args.dir.is_dir():

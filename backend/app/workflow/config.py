@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
@@ -15,16 +15,21 @@ class WorkflowConfig:
     run_tests: bool = True
     test_timeout_sec: float = 8.0
     rollback_on_test_failure: bool = True
+    rollback_on_static_regression: bool = False
+    stages: tuple[str, ...] = ("review", "fix", "verify", "report")
 
     def __post_init__(self) -> None:
         if self.approval_policy not in {"auto", "manual"}:
             raise ValueError(f"unsupported approval_policy: {self.approval_policy}")
         if self.max_rounds < 1 or self.max_rounds > 5:
             raise ValueError("max_rounds must be between 1 and 5")
+        if not self.stages or "review" not in self.stages or "report" not in self.stages:
+            raise ValueError("stages must include at least 'review' and 'report'")
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
         data["auto_fix_rules"] = list(self.auto_fix_rules)
+        data["stages"] = list(self.stages)
         return data
 
 
@@ -44,6 +49,17 @@ PRESET_CONFIGS: dict[str, WorkflowConfig] = {
         max_rounds=1,
         auto_fix_rules=(),
         run_tests=True,
+        stages=("review", "report"),
+    ),
+    "declarative_audit": WorkflowConfig(
+        name="declarative_audit",
+        approval_policy="auto",
+        max_rounds=2,
+        auto_fix_rules=("PY002", "PY006", "PY011", "PY012"),
+        run_tests=True,
+        rollback_on_test_failure=True,
+        rollback_on_static_regression=True,
+        stages=("review", "security_gate", "complexity_gate", "fix", "verify", "report"),
     ),
 }
 
@@ -111,6 +127,7 @@ def load_workflow_config(source: str | Path | WorkflowConfig | None) -> Workflow
     if not isinstance(raw, dict):
         raise ValueError("workflow config must be a mapping")
     rules = raw.get("auto_fix_rules", ["PY002", "PY011"])
+    stages = raw.get("stages", ["review", "fix", "verify", "report"])
     return WorkflowConfig(
         name=str(raw.get("name", path.stem)),
         approval_policy=str(raw.get("approval_policy", "auto")),
@@ -119,4 +136,6 @@ def load_workflow_config(source: str | Path | WorkflowConfig | None) -> Workflow
         run_tests=bool(raw.get("run_tests", True)),
         test_timeout_sec=float(raw.get("test_timeout_sec", 8.0)),
         rollback_on_test_failure=bool(raw.get("rollback_on_test_failure", True)),
+        rollback_on_static_regression=bool(raw.get("rollback_on_static_regression", False)),
+        stages=tuple(str(s) for s in stages),
     )

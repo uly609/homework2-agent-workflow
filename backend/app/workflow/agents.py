@@ -46,20 +46,24 @@ class ReviewAgent:
 
 
 class FixAgent:
-    """Proposes and applies safe, AST-verified patches (PY002 bare except & PY011 unused standalone import)."""
+    """Proposes and applies safe, AST-verified patches (PY002, PY006, PY011, PY012)."""
 
     _BARE_EXCEPT = re.compile(r"^(?P<indent>[ \t]*)except[ \t]*:(?P<tail>[ \t]*(?:#.*)?)$")
     _SIMPLE_IMPORT = re.compile(
         r"^[ \t]*import[ \t]+[A-Za-z_][A-Za-z0-9_.]*(?:[ \t]+as[ \t]+[A-Za-z_][A-Za-z0-9_]*)?[ \t]*(?:#.*)?$"
     )
+    _TUPLE_ASSERT = re.compile(
+        r"^(?P<indent>[ \t]*)assert[ \t]+\((?P<inner>[^()]+,[^()]+)\)(?P<tail>[ \t]*(?:#.*)?)$"
+    )
+    _EQ_NONE = re.compile(r"(?<!['\"])\b==\s*None\b")
+    _NEQ_NONE = re.compile(r"(?<!['\"])\b!=\s*None\b")
 
     def propose(self, state: WorkflowState, allowed_rules: tuple[str, ...] = ("PY002", "PY011")) -> dict[str, Any] | None:
         """Build an AST-verified patch proposal without mutating state.current_code yet."""
         review = state.review_runs[-1]
         allowed = set(allowed_rules)
         lines = state.current_code.splitlines(keepends=True)
-        py002_lines: list[int] = []
-        py011_lines: list[int] = []
+        fixed_by_rule: dict[str, list[int]] = {}
 
         for issue in review.issues:
             if issue.rule_id not in allowed or issue.line is None:
@@ -74,14 +78,25 @@ class FixAgent:
                 match = self._BARE_EXCEPT.match(body)
                 if match:
                     lines[index] = f"{match.group('indent')}except Exception:{match.group('tail')}{ending}"
-                    py002_lines.append(issue.line)
+                    fixed_by_rule.setdefault("PY002", []).append(issue.line)
             elif issue.rule_id == "PY011":
                 if self._SIMPLE_IMPORT.match(body):
                     lines[index] = ""
-                    py011_lines.append(issue.line)
+                    fixed_by_rule.setdefault("PY011", []).append(issue.line)
+            elif issue.rule_id == "PY006":
+                match = self._TUPLE_ASSERT.match(body)
+                if match:
+                    lines[index] = f"{match.group('indent')}assert {match.group('inner').strip()}{match.group('tail')}{ending}"
+                    fixed_by_rule.setdefault("PY006", []).append(issue.line)
+            elif issue.rule_id == "PY012":
+                updated = re.sub(r"==[ \t]*None\b", "is None", body)
+                updated = re.sub(r"!=[ \t]*None\b", "is not None", updated)
+                if updated != body:
+                    lines[index] = f"{updated}{ending}"
+                    fixed_by_rule.setdefault("PY012", []).append(issue.line)
 
         candidate = "".join(lines)
-        changed_lines = sorted(set(py002_lines + py011_lines))
+        changed_lines = sorted({ln for lns in fixed_by_rule.values() for ln in lns})
         if not changed_lines or candidate == state.current_code:
             return None
 
@@ -104,11 +119,16 @@ class FixAgent:
                 tofile="after.py",
             )
         )
-        rules_fixed = []
-        if py002_lines:
-            rules_fixed.append({"rule_id": "PY002", "lines": sorted(set(py002_lines)), "description": "将裸 except: 安全收敛为 except Exception:"})
-        if py011_lines:
-            rules_fixed.append({"rule_id": "PY011", "lines": sorted(set(py011_lines)), "description": "移除未使用的独立顶层 import 语句"})
+        descriptions = {
+            "PY002": "将裸 except: 安全收敛为 except Exception:",
+            "PY006": "去掉 assert 非空元组外层括号以恢复断言生效",
+            "PY011": "移除未使用的独立顶层 import 语句",
+            "PY012": "将 ==/!= None 收敛为 is None / is not None",
+        }
+        rules_fixed = [
+            {"rule_id": rule_id, "lines": sorted(set(rule_lines)), "description": descriptions[rule_id]}
+            for rule_id, rule_lines in sorted(fixed_by_rule.items())
+        ]
 
         return {
             "before": state.current_code,
