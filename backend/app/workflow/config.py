@@ -11,7 +11,7 @@ class WorkflowConfig:
     name: str = "default"
     approval_policy: str = "auto"  # "auto" | "manual"
     max_rounds: int = 2
-    auto_fix_rules: tuple[str, ...] = ("PY002", "PY007")
+    auto_fix_rules: tuple[str, ...] = ("PY002", "PY011")
     run_tests: bool = True
     test_timeout_sec: float = 8.0
     rollback_on_test_failure: bool = True
@@ -34,7 +34,7 @@ PRESET_CONFIGS: dict[str, WorkflowConfig] = {
         name="strict_manual",
         approval_policy="manual",
         max_rounds=2,
-        auto_fix_rules=("PY002", "PY007"),
+        auto_fix_rules=("PY002", "PY011"),
         run_tests=True,
         rollback_on_test_failure=True,
     ),
@@ -110,7 +110,7 @@ def load_workflow_config(source: str | Path | WorkflowConfig | None) -> Workflow
     raw = json.loads(text) if path.suffix.lower() == ".json" else _parse_simple_yaml(text)
     if not isinstance(raw, dict):
         raise ValueError("workflow config must be a mapping")
-    rules = raw.get("auto_fix_rules", ["PY002", "PY007"])
+    rules = raw.get("auto_fix_rules", ["PY002", "PY011"])
     return WorkflowConfig(
         name=str(raw.get("name", path.stem)),
         approval_policy=str(raw.get("approval_policy", "auto")),

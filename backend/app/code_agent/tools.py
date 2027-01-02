@@ -166,7 +166,7 @@ def summarize_structure(arguments: dict[str, Any]) -> ToolResult:
 
 
 def analyze_python(arguments: dict[str, Any]) -> ToolResult:
-    """Perform deterministic AST checks (PY001-PY008) that remain useful without an LLM key."""
+    """Perform deterministic AST checks (PY001-PY004, PY008-PY011) that remain useful without an LLM key."""
 
     code = arguments.get("code")
     if not isinstance(code, str) or not code.strip():
@@ -231,7 +231,7 @@ def analyze_python(arguments: dict[str, Any]) -> ToolResult:
                     )
                 )
 
-        # PY004 & PY005: dangerous dynamic execution / shell / pickle
+        # PY004 & PY009: dangerous dynamic execution / shell / pickle
         if isinstance(node, ast.Call):
             if isinstance(node.func, ast.Name) and node.func.id == "eval":
                 issues.append(
@@ -246,7 +246,7 @@ def analyze_python(arguments: dict[str, Any]) -> ToolResult:
             elif isinstance(node.func, ast.Name) and node.func.id == "exec":
                 issues.append(
                     CodeIssue(
-                        rule_id="PY005",
+                        rule_id="PY009",
                         severity="error",
                         line=node.lineno,
                         message="动态执行 exec() 会引入严重代码注入风险。",
@@ -264,7 +264,7 @@ def analyze_python(arguments: dict[str, Any]) -> ToolResult:
                     if shell_true:
                         issues.append(
                             CodeIssue(
-                                rule_id="PY005",
+                                rule_id="PY009",
                                 severity="error",
                                 line=node.lineno,
                                 message=f"subprocess.{attr}(..., shell=True) 存在命令注入风险。",
@@ -274,7 +274,7 @@ def analyze_python(arguments: dict[str, Any]) -> ToolResult:
                 elif owner == "pickle" and attr in {"load", "loads"}:
                     issues.append(
                         CodeIssue(
-                            rule_id="PY005",
+                            rule_id="PY009",
                             severity="error",
                             line=node.lineno,
                             message=f"pickle.{attr}() 反序列化不可信数据可执行任意代码。",
@@ -282,7 +282,7 @@ def analyze_python(arguments: dict[str, Any]) -> ToolResult:
                         )
                     )
 
-        # PY006: hardcoded secret literal
+        # PY010: hardcoded secret literal
         if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
             val = node.value.value.strip()
             if val and val.lower() not in _PLACEHOLDER_SECRET_VALUES and len(val) >= 6:
@@ -290,7 +290,7 @@ def analyze_python(arguments: dict[str, Any]) -> ToolResult:
                     if isinstance(target, ast.Name) and _SECRET_NAME_RE.search(target.id):
                         issues.append(
                             CodeIssue(
-                                rule_id="PY006",
+                                rule_id="PY010",
                                 severity="warning",
                                 line=node.lineno,
                                 message=f"疑似在代码中硬编码敏感凭据 `{target.id}`。",
@@ -298,7 +298,7 @@ def analyze_python(arguments: dict[str, Any]) -> ToolResult:
                             )
                         )
 
-    # PY007: unused top-level imports
+    # PY011: unused top-level imports
     for stmt in tree.body:
         if isinstance(stmt, ast.Import):
             for alias in stmt.names:
@@ -306,7 +306,7 @@ def analyze_python(arguments: dict[str, Any]) -> ToolResult:
                 if bound not in used_names:
                     issues.append(
                         CodeIssue(
-                            rule_id="PY007",
+                            rule_id="PY011",
                             severity="warning",
                             line=stmt.lineno,
                             message=f"导入的模块 `{bound}` 未在代码中使用。",
@@ -323,7 +323,7 @@ def analyze_python(arguments: dict[str, Any]) -> ToolResult:
                 if bound not in used_names:
                     issues.append(
                         CodeIssue(
-                            rule_id="PY007",
+                            rule_id="PY011",
                             severity="warning",
                             line=stmt.lineno,
                             message=f"导入的符号 `{bound}` 未在代码中使用。",

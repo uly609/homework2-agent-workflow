@@ -13,11 +13,11 @@ def test_load_preset_and_yaml_configs() -> None:
 
     assert default_cfg.name == "default"
     assert default_cfg.approval_policy == "auto"
-    assert default_cfg.auto_fix_rules == ("PY002", "PY007")
+    assert default_cfg.auto_fix_rules == ("PY002", "PY011")
 
     assert strict_cfg.name == "strict_manual"
     assert strict_cfg.approval_policy == "manual"
-    assert strict_cfg.auto_fix_rules == ("PY002", "PY007")
+    assert strict_cfg.auto_fix_rules == ("PY002", "PY011")
     assert strict_cfg.rollback_on_test_failure is True
 
 

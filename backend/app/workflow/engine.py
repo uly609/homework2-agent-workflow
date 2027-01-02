@@ -84,7 +84,7 @@ class WorkflowEngine:
             name=str(state.config.get("name", "default")),
             approval_policy=str(state.config.get("approval_policy", "manual")),
             max_rounds=int(state.config.get("max_rounds", 2)),
-            auto_fix_rules=tuple(state.config.get("auto_fix_rules", ("PY002", "PY007"))),
+            auto_fix_rules=tuple(state.config.get("auto_fix_rules", ("PY002", "PY011"))),
             run_tests=bool(state.config.get("run_tests", True)),
             test_timeout_sec=float(state.config.get("test_timeout_sec", 8.0)),
             rollback_on_test_failure=bool(state.config.get("rollback_on_test_failure", True)),

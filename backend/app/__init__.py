@@ -1,1 +1,1 @@
-"""CampusFlow application package."""
+"""Homework 2: multi-agent review workflow."""

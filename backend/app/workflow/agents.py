@@ -46,20 +46,20 @@ class ReviewAgent:
 
 
 class FixAgent:
-    """Proposes and applies safe, AST-verified patches (PY002 bare except & PY007 unused standalone import)."""
+    """Proposes and applies safe, AST-verified patches (PY002 bare except & PY011 unused standalone import)."""
 
     _BARE_EXCEPT = re.compile(r"^(?P<indent>[ \t]*)except[ \t]*:(?P<tail>[ \t]*(?:#.*)?)$")
     _SIMPLE_IMPORT = re.compile(
         r"^[ \t]*import[ \t]+[A-Za-z_][A-Za-z0-9_.]*(?:[ \t]+as[ \t]+[A-Za-z_][A-Za-z0-9_]*)?[ \t]*(?:#.*)?$"
     )
 
-    def propose(self, state: WorkflowState, allowed_rules: tuple[str, ...] = ("PY002", "PY007")) -> dict[str, Any] | None:
+    def propose(self, state: WorkflowState, allowed_rules: tuple[str, ...] = ("PY002", "PY011")) -> dict[str, Any] | None:
         """Build an AST-verified patch proposal without mutating state.current_code yet."""
         review = state.review_runs[-1]
         allowed = set(allowed_rules)
         lines = state.current_code.splitlines(keepends=True)
         py002_lines: list[int] = []
-        py007_lines: list[int] = []
+        py011_lines: list[int] = []
 
         for issue in review.issues:
             if issue.rule_id not in allowed or issue.line is None:
@@ -75,13 +75,13 @@ class FixAgent:
                 if match:
                     lines[index] = f"{match.group('indent')}except Exception:{match.group('tail')}{ending}"
                     py002_lines.append(issue.line)
-            elif issue.rule_id == "PY007":
+            elif issue.rule_id == "PY011":
                 if self._SIMPLE_IMPORT.match(body):
                     lines[index] = ""
-                    py007_lines.append(issue.line)
+                    py011_lines.append(issue.line)
 
         candidate = "".join(lines)
-        changed_lines = sorted(set(py002_lines + py007_lines))
+        changed_lines = sorted(set(py002_lines + py011_lines))
         if not changed_lines or candidate == state.current_code:
             return None
 
@@ -107,8 +107,8 @@ class FixAgent:
         rules_fixed = []
         if py002_lines:
             rules_fixed.append({"rule_id": "PY002", "lines": sorted(set(py002_lines)), "description": "将裸 except: 安全收敛为 except Exception:"})
-        if py007_lines:
-            rules_fixed.append({"rule_id": "PY007", "lines": sorted(set(py007_lines)), "description": "移除未使用的独立顶层 import 语句"})
+        if py011_lines:
+            rules_fixed.append({"rule_id": "PY011", "lines": sorted(set(py011_lines)), "description": "移除未使用的独立顶层 import 语句"})
 
         return {
             "before": state.current_code,

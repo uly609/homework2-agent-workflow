@@ -24,7 +24,8 @@
   function renderGraph(run) {
     const st = (run && run.node_statuses) || {};
     const reviewSt = st.review_agent || 'pending';
-    const fixSt = st.fix_agent || 'pending';
+    // 复审轮没有新补丁时节点会记为 skipped，已应用过补丁则仍显示通过。
+    const fixSt = st.fix_agent === 'skipped' && run?.patches?.length ? 'passed' : (st.fix_agent || 'pending');
     const verifySt = st.verify_agent || 'pending';
     const reportSt = st.report_agent || 'pending';
     const isManual = (run?.config?.approval_policy === 'manual') || run?.status === 'awaiting_approval';
@@ -33,13 +34,18 @@
       : (run?.approval_history?.length ? (run.approval_history[0].approved ? 'passed' : 'skipped') : (isManual ? 'pending' : 'skipped'));
     const rolledBack = fixSt === 'rolled_back' || Boolean(run?.rolled_back);
     const isMulti = run?.mode === 'multi_file';
+    const waiting = run?.status === 'awaiting_approval';
+    const statusText = {
+      pending: '待运行', running: '运行中', passed: '通过', failed: '失败',
+      skipped: '跳过', awaiting_approval: '等待审批', rolled_back: '已回滚', baseline: '基线通过',
+    };
 
     const nodes = [
       { id: 'review', x: 16, y: 58, w: 120, h: 56, title: '1. ReviewAgent', sub: 'AST 静态审查', status: reviewSt, tab: 'reviews' },
       { id: 'fix', x: 166, y: 58, w: 118, h: 56, title: '2. FixAgent', sub: '受限补丁+护栏', status: fixSt, tab: 'diff' },
       { id: 'gate', x: 314, y: 58, w: 112, h: 56, title: '人工审批门', sub: isManual ? 'manual 门禁' : 'auto 直通', status: approvalSt, tab: 'diff' },
-      { id: 'verify_s', x: 458, y: 18, w: 126, h: 50, title: '3a. 静态复核', sub: 'AST 门禁', status: verifySt === 'pending' ? 'pending' : (run?.final_issue_count === 0 || (run?.review_runs?.length > 1 && run.review_runs.at(-1).issues.length === 0) ? 'passed' : verifySt), tab: 'reviews' },
-      { id: 'verify_d', x: 458, y: 102, w: 126, h: 50, title: '3b. VerifyAgent', sub: isMulti ? 'unittest 并行' : '隔离子进程单测', status: verifySt, tab: 'tests' },
+      { id: 'verify_s', x: 458, y: 18, w: 126, h: 50, title: '3a. 静态复核', sub: 'AST 门禁', status: waiting || verifySt === 'pending' ? 'pending' : rolledBack && !isMulti ? 'skipped' : (run?.final_issue_count === 0 || (run?.review_runs?.length > 1 && run.review_runs.at(-1).issues.length === 0) ? 'passed' : verifySt), tab: 'reviews' },
+      { id: 'verify_d', x: 458, y: 102, w: 126, h: 50, title: '3b. VerifyAgent', sub: isMulti ? 'unittest 并行' : '隔离子进程单测', status: verifySt, label: waiting && verifySt === 'passed' ? 'baseline' : verifySt, tab: 'tests' },
       { id: 'report', x: 614, y: 58, w: 112, h: 56, title: '4. ReportAgent', sub: '报告 & SHA-256', status: reportSt, tab: 'report' },
     ];
 
@@ -67,8 +73,9 @@
       ${nodes.map((n) => `
         <g class="wf-node ${esc(n.status)}" data-tab="${esc(n.tab)}" transform="translate(${n.x},${n.y})">
           <rect width="${n.w}" height="${n.h}" />
-          <text x="10" y="22" class="title">${esc(n.title)}</text>
-          <text x="10" y="40" class="sub">${esc(n.sub)} · ${esc(n.status)}</text>
+          <text x="10" y="18" class="title">${esc(n.title)}</text>
+          <text x="10" y="32" class="sub">${esc(n.sub)}</text>
+          <text x="10" y="45" class="sub">${esc(statusText[n.label || n.status] || n.status)}</text>
         </g>
       `).join('')}
     `;

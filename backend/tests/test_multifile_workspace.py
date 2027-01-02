@@ -58,11 +58,11 @@ def test_multifile_rollback_records_lesson_and_next_run_skips_risky_rule(tmp_pat
     assert r1["rolled_back"] is True
     assert r1["verification_passed"] is False
     assert r1["final_files"]["mod.py"] == files["mod.py"]
-    assert "PY007" in LessonStore(lessons_path).blocked_rules()
+    assert "PY011" in LessonStore(lessons_path).blocked_rules()
 
     # Second run with respect_lessons=True skips previously rolled-back rules
     r2 = MultiFileWorkflowRunner(lessons_path=lessons_path, respect_lessons=True).run_on_files(files, "wf-rb-2")
-    assert "PY007" in r2["skipped_rules_by_lessons"]
+    assert "PY011" in r2["skipped_rules_by_lessons"]
     assert r2["rolled_back"] is False
 
 

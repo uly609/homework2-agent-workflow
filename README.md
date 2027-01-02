@@ -6,6 +6,26 @@
 
 ![本机工作台：人工审批与 Diff 预览](docs/images/webui-approval-gate.png)
 
+## 评分点对照
+
+| 评分项 | 实现 | 查看位置 |
+|---|---|---|
+| 流程完整性 40% | 审查、修复、测试、复审和报告完整运行，支持分支、循环、并行、审批恢复与回滚 | [快速运行](#快速运行)、[`engine.py`](backend/app/workflow/engine.py) |
+| Agent 协作 30% | 四个角色通过共享状态交换产物，通过有序消息记录交接 | [状态与消息协议](docs/design.md#4-共享状态)、[`models.py`](backend/app/workflow/models.py) |
+| 可扩展性 20% | 角色可替换，策略可配置，附有不改引擎就加入新 Agent 的示例 | [`custom_agent.py`](examples/custom_agent.py)、[扩展说明](docs/design.md#9-如何扩展) |
+| 文档 10% | 流程图、状态字段、消息协议、安全边界和实测复盘 | [设计文档](docs/design.md)、[复盘](docs/eval-notes.md) |
+
+```mermaid
+flowchart LR
+    A[ReviewAgent<br/>审查] --> B[FixAgent<br/>生成补丁]
+    B --> C{人工审批<br/>可选}
+    C -->|批准或自动| D[VerifyAgent<br/>运行测试]
+    C -->|拒绝| E[ReportAgent<br/>生成报告]
+    D -->|通过后复审| A
+    D -->|失败则回滚| E
+    A -->|无问题或达到上限| E
+```
+
 ## 快速运行
 
 需要 Python 3.9+（推荐 3.10+）。
@@ -51,7 +71,7 @@ PYTHONPATH=backend python3 scripts/homework2_workflow.py \
 PYTHONPATH=backend python3 -m pytest backend/tests -v
 ```
 
-测试拆分为 9 个模块文件，覆盖工作流主循环、多文件隔离副本与并行双门禁、经验记忆防复发、SHA-256 交付验签、YAML/JSON 配置解析、人工审批暂停与恢复、子进程单测超时与自动回滚、Web HTTP 接口与 CLI。
+29 个测试分布在 10 个文件中，覆盖工作流主循环、多文件隔离副本与并行双门禁、经验记忆防复发、SHA-256 交付校验、YAML/JSON 配置解析、人工审批暂停与恢复、子进程单测超时与自动回滚、Web HTTP 接口与 CLI。
 
 ## 相关文档
 
@@ -60,6 +80,8 @@ PYTHONPATH=backend python3 -m pytest backend/tests -v
 - [早期终端演示录屏](demo-video.mp4)
 
 ## 自定义工作流节点
+
+运行 `PYTHONPATH=backend python3 examples/custom_agent.py`，可以看到新增的 `team_rule_agent` 参与审查并留下消息，引擎代码不需要改动。
 
 四个角色支持可插拔实现。通过构造参数 reviewer、fixer、verifier、reporter 替换对应对象，保留原有状态传递和审批顺序。例如，在标准报告末尾增加审批次数：
 

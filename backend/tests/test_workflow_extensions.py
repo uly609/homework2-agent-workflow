@@ -1,3 +1,6 @@
+import importlib.util
+from pathlib import Path
+
 from app.workflow.agents import ReportAgent
 from app.workflow.engine import WorkflowEngine
 
@@ -38,3 +41,21 @@ def test_custom_reporter_survives_resume_when_reinjected(tmp_path):
         engine.store.load("custom-report").report_markdown
         == result.state.report_markdown
     )
+
+
+def test_extra_agent_joins_review_without_engine_changes(tmp_path):
+    path = Path(__file__).parents[2] / "examples" / "custom_agent.py"
+    spec = importlib.util.spec_from_file_location("custom_agent", path)
+    example = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(example)
+
+    engine = WorkflowEngine(
+        store_path=tmp_path / "runs.json",
+        reviewer=example.ReviewWithTeamRules(tmp_path / "mem.json"),
+    )
+    state = engine.run_sync(example.SAMPLE).state
+    checks = [m for m in state.messages if m.sender == "team_rule_agent"]
+    assert [m.payload["lines"] for m in checks] == [[3], [3]]
+    assert {p["rule_id"] for p in state.patches} == {"PY002"}
+    assert [i.rule_id for i in state.review_runs[-1].issues] == ["TEAM001"]
+    assert not state.verification_passed

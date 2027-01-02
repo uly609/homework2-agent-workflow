@@ -9,10 +9,10 @@ def test_lesson_store_records_blocks_and_clears(tmp_path) -> None:
     assert store.list_lessons() == []
     assert store.blocked_rules() == set()
 
-    store.record("PY007", "removing unused import broke downstream attribute test", "test_rollback", "wf-1")
+    store.record("PY011", "removing unused import broke downstream attribute test", "test_rollback", "wf-1")
     store.record("PY002", "informational note", "info_only", "wf-2")
     assert len(store.list_lessons()) == 2
-    assert store.blocked_rules() == {"PY007"}
+    assert store.blocked_rules() == {"PY011"}
 
     store.clear()
     assert store.list_lessons() == []

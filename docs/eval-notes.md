@@ -2,11 +2,11 @@
 
 这篇笔记记录我把 HW2 从最初的双 Agent 演示脚本改成现在的 4-Agent 工作流时，实际碰到的问题和取舍。
 
-## 1. 为什么限制 FixAgent 只自动修 `PY002` 和 `PY007`
+## 1. 为什么限制 FixAgent 只自动修 `PY002` 和 `PY011`
 
 写修复 Agent 时最容易冲动的地方是“想把所有规则都自动改掉”。但实际试了一下就发现不行：
 - `PY003`（可变默认参数 `def f(items=[])`）改成 `items=None` 后，函数体里如果不小心漏改分支，或者调用方传了 `None` 预期报错，行为会悄悄变掉；
-- `PY004` / `PY005`（`eval` / `exec` / `subprocess(..., shell=True)`）改法取决于真实业务语义，静态规则猜不出替代方案。
+- `PY004` / `PY009`（`eval` / `exec` / `subprocess(..., shell=True)`）改法取决于真实业务语义，静态规则猜不出替代方案。
 
 所以最后还是克制住了，只让 `FixAgent` 动两条机械且可逆的规则：独立裸 `except:` 收敛为 `except Exception:`，以及单独一行的未用顶层 `import` 移除；其余问题放进 `unresolved_rules`，老老实实交给人工处理。
 
@@ -26,9 +26,9 @@
 
 后来把单文件流程进一步扩到了多文件目录（`examples/mini_ledger/`）：
 - **隔离临时副本**：整个目录拷进临时目录跑修复和测试，原目录一字节不动；
-- **并行双门禁**：用 `ThreadPoolExecutor` 并行跑静态 AST 复核和 `unittest discover`，任一不通过就整批原子回滚；
+- **并行双门禁**：用 `ThreadPoolExecutor` 并行跑静态 AST 复核和 `unittest discover`。单测失败时整批原子回滚；静态门禁仍有剩余问题时不回滚，只把最终验收标为未通过；
 - **失败经验防复发（`LessonStore`）**：触发过回滚的规则记进 `.homework2/lessons.json`，下次带 `--respect-lessons` 时自动跳过，不再重复踩同一个坑；
-- **SHA-256 交付清单（`manifest.py`）**：对交付文件逐个算 SHA-256 并提供独立验签函数，能直接测出篡改。
+- **SHA-256 交付清单（`manifest.py`）**：对交付文件逐个算 SHA-256 并提供独立校验函数，能发现文件变化。
 
 ## 5. 目前还没做到的地方
 

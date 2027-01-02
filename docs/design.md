@@ -1,53 +1,193 @@
-# 设计文档：4-Agent 代码审查、安全修复与隔离子进程验证工作流
+# HW2 设计文档
 
-## 1. 项目目标
+## 1. 目标与范围
 
-本项目实现一个可离线复现、支持声明式配置与人工审批门的多 Agent 协同工作流，验证多个职责隔离的 Agent 如何围绕共享状态（`WorkflowState`）、持久化运行存储（`WorkflowRunStore`）与真实子进程测试门禁完成端到端软件工程任务。
+输入 Python 源码和可选单元测试，由四个 Agent 完成审查、有限修复、实际验证和报告。默认离线运行，也可接入在线模型。自动修复只处理两类机械问题，其余留给人工。
 
-## 2. 工作流程图
+项目有两条执行路径：
+
+| 路径 | 入口 | 特点 |
+|---|---|---|
+| 单文件 | `WorkflowEngine` | 完整状态、人工审批、暂停与恢复、多轮复审 |
+| 多文件 | `MultiFileWorkflowRunner` | 在内存副本上修复，并行检查，整批回滚，生成 SHA-256 清单 |
+
+多文件路径复用审查与修复 Agent，但没有人工审批。下文的消息和状态约定适用于单文件路径。
+
+## 2. 单文件流程
 
 ```mermaid
 flowchart TD
-    A[输入源码 + 可选单测 + YAML/JSON 配置] --> B{配置启用基线单测?}
-    B -- 是 --> B1[VerifyAgent: 基线子进程 unittest]
-    B -- 否 --> C
-    B1 --> C[ReviewAgent: AST 静态审查 PY001-PY008]
-    C --> D{是否发现问题?}
-    D -- 否 --> E[fix_skipped 短路]
-    D -- 是 --> F[FixAgent: 生成最小 AST 护栏补丁]
-    F --> G{approval_policy == manual?}
-    G -- 是 --> H[暂停 awaiting_approval\n持久化至 runs.json]
-    H -->|人工拒绝| K
-    H -->|人工批准| I[应用补丁]
+    A[源码 + 可选单测 + 配置] --> B{有单测且允许运行?}
+    B -- 是 --> B1[VerifyAgent 运行基线测试] --> C
+    B -- 否 --> C[ReviewAgent 审查]
+    C --> D{有问题且未达轮次上限?}
+    D -- 否 --> K[ReportAgent 生成报告]
+    D -- 是 --> F{FixAgent 能生成安全补丁?}
+    F -- 否 --> K
+    F -- 是 --> G{需要人工审批?}
+    G -- 是 --> H[保存状态并暂停]
+    H -- 拒绝 --> K
+    H -- 批准 --> I[应用补丁]
     G -- 否 --> I
-    I --> J[VerifyAgent: 隔离子进程重跑 unittest]
-    J -->|测试回归失败| J1[自动回滚源码至修前状态\npatch_rolled_back_test_failure]
-    J -->|通过或跳过| C2[ReviewAgent: 复审修复后源码]
-    C2 -->|仍有问题且未达 max_rounds| F
-    C2 -->|收敛或达上限| K[ReportAgent: AST 终验 + Diff + Markdown 审计报告]
-    E --> K
-    J1 --> K
-    K --> L[持久化至 WorkflowRunStore 并返回 WorkflowResult]
+    I --> J[VerifyAgent 运行测试]
+    J -- 失败且启用回滚 --> R[恢复修复前源码] --> K
+    J -- 通过或没有测试 --> C
+    K --> L[保存结果]
 ```
 
-## 3. 4-Agent 职责边界
+| 流程控制 | 实现 |
+|---|---|
+| 顺序 | 审查、修复、验证、报告 |
+| 条件分支 | 无问题、无安全补丁、审批拒绝、测试失败分别进入不同分支 |
+| 循环 | 修复后复审，`max_rounds` 限制为 1–5 |
+| 并行 | 多文件路径同时运行静态检查和单元测试 |
+| 暂停与恢复 | 人工审批前写入运行记录，恢复后从待审补丁继续 |
 
-| Agent | 读取状态 | 核心职责 | 产出与消息 |
-| :--- | :--- | :--- | :--- |
-| **`ReviewAgent`** | `current_code` | 复用 HW1 `CodeReviewAgent`，执行 `PY001`–`PY008` 与结构摘要 | 追加 `review_runs`，发布 `review_completed` |
-| **`FixAgent`** | `review_runs[-1]`、`config.auto_fix_rules` | 仅对安全确定规则提出补丁，提交前做 `ast.parse()` 语法护栏 | 生成 `pending_patch` 或写入 `patches`，发布 `fix_completed` / `patch_rolled_back` |
-| **`VerifyAgent`** | `current_code`、`test_code` | 在独立临时目录子进程运行 `unittest`（带超时），提供真实执行回执 | 追加 `test_runs`，发布 `verify_completed` / `verify_skipped` |
-| **`ReportAgent`** | 完整 `WorkflowState` | 终验 AST 合法性、计算问题收敛数与 Unified Diff，生成审计报告 | 写入 `verification_passed` 与 `report_markdown`，发布 `report_generated` |
+## 3. Agent 分工
 
-## 4. 安全与防作弊机制
+| Agent | 读取 | 写入 | 不负责 |
+|---|---|---|---|
+| `ReviewAgent` | `current_code` | `review_runs` | 不修改源码 |
+| `FixAgent` | 最近一次审查、允许修复的规则 | 补丁提案；获准后写 `current_code` 和 `patches` | 不判断测试是否通过 |
+| `VerifyAgent` | `current_code`、`test_code` | `test_runs` | 不修改源码 |
+| `ReportAgent` | 完整状态 | `report_markdown`、`verification_passed` | 不改变流程走向 |
 
-1. **静态审查不执行待审源码**：`ReviewAgent` 与 `FixAgent` 仅依赖 Python `ast` 静态解析。
-2. **双层回滚保护**：补丁提交前先过 AST 语法护栏；提交后由 `VerifyAgent` 在独立临时目录子进程跑测试，测试失败即自动回滚 `current_code` 与 `patches`。
-3. **人工审批门持久化**：`manual` 模式下先冻结 `pending_patch` 并落盘 `runs.json`，源码在人工明确点击批准前保持零改动。
-4. **最小权限自动修复**：高风险语义问题（`PY003`/`PY004`/`PY005`/`PY006`）绝不盲目改写，保留在 `unresolved_rules` 供人工处理。
+`WorkflowEngine` 决定下一步、执行回滚并保存状态。Agent 不直接互相调用。
 
-## 节点替换与恢复语义
+`status=completed` 只表示流程结束。`verification_passed=true` 还要求语法有效、没有剩余问题，并且最近一次实际执行的测试通过。没有提供测试时，报告会显示执行次数为 0。
 
-工作流引擎支持通过构造参数注入四个角色。默认对象在未传入实现时构造。外部调用方负责在恢复时重新注入同一类实现，避免将可执行对象序列化到存储中。报告节点写入共享状态后由引擎持久化。
+## 4. 共享状态
 
-回归测试包含一次跨引擎实例的人工审批。原测试依赖 target.os，修复节点删除未用导入后测试失败，启用自动回滚时引擎应恢复原始代码、清空待审批项，保留两次测试结果并结束，不再重新提交失败补丁。审批记录仍有且仅有一次。
+`WorkflowState` 是单文件路径中唯一的共享状态，可完整转换为 JSON。
+
+| 字段 | 含义 |
+|---|---|
+| `workflow_id`、`config`、`status` | 运行标识、配置和总体状态 |
+| `original_code`、`current_code`、`test_code` | 原始源码、当前源码和可选测试 |
+| `node_statuses` | 四个 Agent 的状态 |
+| `review_runs`、`test_runs`、`patches` | 每轮审查、测试回执和已应用补丁 |
+| `pending_patch`、`approval_history` | 待审批补丁和审批记录 |
+| `messages` | 按顺序记录的交接消息 |
+| `rounds_executed` | 已进入的修复轮次 |
+| `verification_passed`、`report_markdown`、`error` | 验收结论、报告和预留的错误信息 |
+
+总体状态为 `created`、`running`、`awaiting_approval` 或 `completed`。节点状态包括 `pending`、`running`、`passed`、`failed`、`skipped`、`awaiting_approval` 和 `rolled_back`。
+
+## 5. 消息协议
+
+状态保存完整产物，消息说明谁在何时交出了什么。每条消息都是一个 `WorkflowMessage`：
+
+```json
+{
+  "sequence": 2,
+  "sender": "review_agent",
+  "recipient": "workflow",
+  "kind": "review_completed",
+  "payload": {"run": 1, "issue_count": 4, "rules": ["PY004", "PY011", "PY003", "PY002"]},
+  "created_at": "2027-01-02T06:28:32+00:00"
+}
+```
+
+`sequence` 在一次运行内从 1 递增，恢复后继续编号。
+
+| 消息 | 发送方 → 接收方 | 主要内容 |
+|---|---|---|
+| `review_requested` / `review_completed` | 引擎 ↔ 审查 | 轮次 / 问题数与规则 |
+| `fix_requested` / `fix_completed` | 引擎 ↔ 修复 | 审查轮次 / 修改行与未解决规则 |
+| `fix_skipped` | 引擎 → 引擎 | 首轮没有问题 |
+| `verify_requested` / `verify_completed` / `verify_skipped` | 引擎 ↔ 验证 | 阶段 / 结果与耗时 / 跳过原因 |
+| `approval_requested` / `approval_decided` | 引擎 ↔ 人工 | Diff / 决定与意见 |
+| `patch_rolled_back` | 修复 → 引擎 | 补丁未通过语法检查，未被应用 |
+| `patch_rolled_back_test_failure` | 引擎 → 修复 | 测试退出码，源码已恢复 |
+| `report_requested` / `report_generated` | 引擎 ↔ 报告 | 审查次数 / 验收摘要 |
+| `workflow_completed` | 引擎 → 调用方 | 补丁数、剩余问题数和验收结论 |
+
+## 6. 多文件流程
+
+```mermaid
+flowchart LR
+    A[读取项目] --> B[逐文件审查并生成补丁]
+    B --> C[静态检查]
+    B --> D[临时目录运行 unittest]
+    C --> E{汇合}
+    D --> E
+    E -- 单测失败 --> F[整批回滚并记录规则]
+    E -- 单测通过 --> G[报告与 SHA-256 清单]
+    F --> G
+```
+
+原项目目录不会被改写。单测失败时撤销全部补丁，并把相关规则写入 `.homework2/lessons.json`。使用 `--respect-lessons` 时，后续运行会跳过这些规则。
+
+静态检查仍有剩余问题时不会回滚，因为这些问题可能原本就存在，但最终验收会标为未通过。清单用于检查交付文件是否变化，不是数字签名。
+
+## 7. 审查规则与修复权限
+
+| 规则 | 含义 | 自动修复 |
+|---|---|---|
+| PY001 | 语法错误 | 否 |
+| PY002 | 裸 except | 改为 `except Exception:` |
+| PY003 | 可变默认参数 | 否 |
+| PY004 | eval | 否 |
+| PY008 | 函数过长或分支过多 | 否 |
+| PY009 | exec、`shell=True` 或不可信 pickle | 否 |
+| PY010 | 疑似硬编码凭据 | 否 |
+| PY011 | 未使用的顶层 import | 仅删除单独一行的 `import x` |
+
+PY001–PY004 与 HW1 含义相同。HW1 的 PY005–PY007 分别表示字面零除数、元组断言和字面量身份比较，本项目没有启用这三条，因此保留编号不复用。
+
+## 8. 错误处理与安全边界
+
+| 情况 | 处理方式 |
+|---|---|
+| 补丁产生语法错误 | 不应用补丁，源码保持不变 |
+| 单测失败或超时 | 启用回滚时恢复修复前源码 |
+| 审批后测试失败 | 回滚并结束，不重复提交相同补丁 |
+| 在线模型不可用 | 使用静态审查结果，并记录降级原因 |
+| 运行编号不存在或不在等待审批 | 拒绝恢复 |
+| 配置值超出范围 | 启动前报错 |
+
+审查和修复只解析源码。验证阶段会真正执行源码与测试，临时目录和超时不构成安全沙箱，只能用于可信代码。
+
+## 9. 如何扩展
+
+### 增加一个 Agent
+
+[`examples/custom_agent.py`](../examples/custom_agent.py) 在审查阶段加入了 `TeamRuleAgent`，用来检查调试用 `print`，没有修改引擎：
+
+1. 新 Agent 实现 `run(state)`，读取共享状态，写入自己的结果。
+2. 用 `state.send()` 发布消息，让日志和报告能看到这次交接。
+3. 继承现有阶段，先执行内置 Agent，再执行新 Agent。
+4. 通过 `WorkflowEngine(reviewer=...)` 注入。
+
+```python
+class ReviewWithTeamRules(ReviewAgent):
+    def __init__(self, memory_path=None):
+        super().__init__(memory_path)
+        self.team_rules = TeamRuleAgent()
+
+    async def run(self, state):
+        await super().run(state)
+        self.team_rules.run(state)
+```
+
+```bash
+PYTHONPATH=backend python3 examples/custom_agent.py
+```
+
+该示例由 `test_extra_agent_joins_review_without_engine_changes` 覆盖。
+
+### 其他扩展
+
+- **替换角色**：传入 `reviewer`、`fixer`、`verifier` 或 `reporter`，保持对应方法的参数和返回值。
+- **调整策略**：复制 `workflows/default.yaml`，修改审批方式、轮次、允许修复的规则和超时。
+- **增加规则**：在 `analyze_python` 中添加问题。若要自动修复，还需在 `FixAgent` 中实现补丁并补充测试。
+
+恢复暂停的运行时，要重新传入自定义对象。四个阶段的先后顺序由引擎固定，增加全新的阶段仍需修改 `WorkflowEngine`。
+
+## 10. 测试
+
+```bash
+PYTHONPATH=backend python3 -m pytest backend/tests -q
+```
+
+共 29 个用例，分布在 10 个文件中，覆盖主流程、审批恢复、超时、回滚、多文件并行检查、经验记录、交付清单、配置、网页接口、CLI 模型和自定义 Agent。

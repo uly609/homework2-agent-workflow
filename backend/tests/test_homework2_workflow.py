@@ -47,7 +47,7 @@ def test_workflow_skips_fix_on_clean_code(tmp_path) -> None:
     assert any(m.kind == "report_generated" for m in state.messages)
 
 
-def test_workflow_fixes_py002_and_py007_while_leaving_risky_rules_for_human(tmp_path) -> None:
+def test_workflow_fixes_py002_and_py011_while_leaving_risky_rules_for_human(tmp_path) -> None:
     code = (
         "import os\n"
         "\n"
@@ -64,12 +64,12 @@ def test_workflow_fixes_py002_and_py007_while_leaving_risky_rules_for_human(tmp_
 
     initial_rules = {i.rule_id for i in state.review_runs[0].issues}
     final_rules = {i.rule_id for i in state.review_runs[-1].issues}
-    assert {"PY002", "PY003", "PY004", "PY007"}.issubset(initial_rules)
+    assert {"PY002", "PY003", "PY004", "PY011"}.issubset(initial_rules)
     assert "PY002" not in final_rules
-    assert "PY007" not in final_rules
+    assert "PY011" not in final_rules
     assert {"PY003", "PY004"}.issubset(final_rules)
     assert state.verification_passed is False
-    assert {p["rule_id"] for p in state.patches} == {"PY002", "PY007"}
+    assert {p["rule_id"] for p in state.patches} == {"PY002", "PY011"}
 
 
 def test_workflow_preserves_unfixable_code_without_second_review(tmp_path) -> None:
