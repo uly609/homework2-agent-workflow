@@ -10,10 +10,10 @@
 
 | 评分项 | 实现 | 查看位置 |
 |---|---|---|
-| 流程完整性 40% | 审查、修复（4 类确定性安全补丁）、测试、复审和报告完整运行，支持声明式阶段、分支、循环、并行、审批恢复与测试/静态回归双回滚 | [快速运行](#快速运行)、[`engine.py`](backend/app/workflow/engine.py) |
-| Agent 协作 30% | 四个核心角色 + 注册表扩展门禁（`security_gate`/`complexity_gate`）通过共享状态交换产物、通过有序消息记录交接，并支持 SQLite 持久化与事件回放 | [状态与消息协议](docs/design.md#4-共享状态)、[`models.py`](backend/app/workflow/models.py)、[`store.py`](backend/app/workflow/store.py) |
-| 可扩展性 20% | 角色可替换、YAML 声明式 `stages` 编排、`AgentRegistry` 注册任意同步/异步阶段，无需修改引擎 | [`registry.py`](backend/app/workflow/registry.py)、[`declarative_audit.yaml`](workflows/declarative_audit.yaml)、[`custom_agent.py`](examples/custom_agent.py) |
-| 文档 10% | 流程图、状态字段、消息协议、安全边界、自动化 Benchmark 评测与实测复盘 | [设计文档](docs/design.md)、[基准评测](docs/benchmark.md)、[复盘](docs/eval-notes.md) |
+| 流程完整性 40% | 审查、修复（4 类确定性安全补丁）、测试、复审和报告完整运行，支持声明式阶段、并行门禁、条件分支、循环、审批恢复与测试/静态回归双回滚 | [快速运行](#快速运行)、[`engine.py`](backend/app/workflow/engine.py)、[`run_demo.sh`](run_demo.sh) |
+| Agent 协作 30% | 四个核心角色 + 注册表扩展门禁（`security_gate`/`complexity_gate`/`ParallelStageGroup`/`ConditionalStage`）通过共享状态交换产物、有序消息交接，支持 SQLite 持久化与 Web/CLI 事件回放 | [状态与消息协议](docs/design.md#4-共享状态)、[`dag.py`](backend/app/workflow/dag.py)、[`store.py`](backend/app/workflow/store.py) |
+| 可扩展性 20% | 角色可替换、YAML 声明式 `stages` 编排、`AgentRegistry` 注册任意同步/异步阶段，并附**不改引擎跑通第二业务领域（技术文档审核）**的完整示例 | [`registry.py`](backend/app/workflow/registry.py)、[`domains.py`](backend/app/workflow/domains.py)、[`doc_pipeline.py`](examples/doc_pipeline.py) |
+| 文档 10% | 流程图、状态字段、消息协议、双领域扩展架构、SQLite Schema、自动化 Benchmark 评测与实测复盘 | [设计文档](docs/design.md)、[架构与扩展说明](docs/architecture-and-extensibility.md)、[基准评测](docs/benchmark.md) |
 
 ```mermaid
 flowchart LR
@@ -82,11 +82,12 @@ PYTHONPATH=backend python3 scripts/run_benchmark.py --markdown-out docs/benchmar
 PYTHONPATH=backend python3 -m pytest backend/tests -v
 ```
 
-34 个测试分布在 11 个文件中，覆盖工作流主循环、声明式阶段编排与 `AgentRegistry`、多文件隔离副本与并行双门禁、经验记忆防复发、SHA-256 交付校验、YAML/JSON 配置解析、人工审批暂停与恢复、子进程单测超时与测试/静态回归双回滚、SQLite 持久化与事件回放、Web HTTP 接口与 CLI。
+63 个测试分布在 12 个文件中，覆盖工作流主循环、声明式阶段编排与 `AgentRegistry`、并行门禁与条件分支（`ParallelStageGroup`/`ConditionalStage`）、第二业务领域复用（Markdown 规格审计）、14 条统一规则矩阵、多文件隔离副本与并行双门禁、经验记忆防复发、SHA-256 交付校验、YAML/JSON 配置解析、人工审批暂停与恢复、子进程单测超时与测试/静态回归双回滚、SQLite 持久化与 Web/CLI 事件回放。
 
 ## 相关文档
 
 - [架构与状态设计](docs/design.md)
+- [声明式编排、双领域复用与 API 说明](docs/architecture-and-extensibility.md)
 - [基准评测报告](docs/benchmark.md)
 - [开发记录与实测复盘](docs/eval-notes.md)
 - [早期终端演示录屏](demo-video.mp4)

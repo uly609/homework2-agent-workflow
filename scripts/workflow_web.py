@@ -150,6 +150,14 @@ def make_handler(store_path: Path):
                     {"lessons": store.list_lessons(), "blocked_rules": sorted(store.blocked_rules())},
                 )
                 return
+            if parsed.path.startswith("/api/runs/") and parsed.path.endswith("/events"):
+                run_id = parsed.path.removeprefix("/api/runs/").removesuffix("/events").strip("/")
+                events = WorkflowRunStore(store_path).list_events(run_id)
+                if not events:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": f"events not found: {run_id}"})
+                    return
+                self._send_json(HTTPStatus.OK, {"workflow_id": run_id, "events": events})
+                return
             if parsed.path.startswith("/api/runs/"):
                 run_id = parsed.path.removeprefix("/api/runs/").strip("/")
                 state = WorkflowRunStore(store_path).load(run_id)
@@ -187,13 +195,37 @@ def make_handler(store_path: Path):
                     self._send_json(HTTPStatus.BAD_REQUEST, {"error": "code must not be empty"})
                     return
                 test_code = body.get("test_code")
-                approval = str(body.get("approval_policy") or "auto")
-                max_rounds = int(body.get("max_rounds") or 2)
-                cfg = WorkflowConfig(
-                    name=f"web-{approval}",
-                    approval_policy=approval if approval in {"auto", "manual"} else "auto",
-                    max_rounds=max(1, min(5, max_rounds)),
-                )
+                preset_name = str(body.get("preset") or "").strip()
+                raw_approval = body.get("approval_policy")
+                raw_rounds = body.get("max_rounds")
+                try:
+                    parsed_rounds = int(raw_rounds) if raw_rounds is not None else None
+                except (TypeError, ValueError):
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "max_rounds must be an integer"})
+                    return
+                if preset_name and preset_name in PRESET_CONFIGS:
+                    base_cfg = PRESET_CONFIGS[preset_name]
+                    approval = str(raw_approval) if raw_approval in {"auto", "manual"} else base_cfg.approval_policy
+                    max_rounds = max(1, min(5, parsed_rounds)) if parsed_rounds is not None else base_cfg.max_rounds
+                    cfg = WorkflowConfig(
+                        name=base_cfg.name,
+                        approval_policy=approval,
+                        max_rounds=max_rounds,
+                        auto_fix_rules=base_cfg.auto_fix_rules,
+                        run_tests=base_cfg.run_tests,
+                        test_timeout_sec=base_cfg.test_timeout_sec,
+                        rollback_on_test_failure=base_cfg.rollback_on_test_failure,
+                        rollback_on_static_regression=base_cfg.rollback_on_static_regression,
+                        stages=base_cfg.stages,
+                    )
+                else:
+                    approval = str(raw_approval) if raw_approval in {"auto", "manual"} else "auto"
+                    max_rounds = max(1, min(5, parsed_rounds if parsed_rounds is not None else 2))
+                    cfg = WorkflowConfig(
+                        name=f"web-{approval}",
+                        approval_policy=approval,
+                        max_rounds=max_rounds,
+                    )
                 engine = WorkflowEngine(store_path=store_path, config=cfg)
                 result = engine.run_sync(code, workflow_id=body.get("workflow_id") or None, test_code=test_code)
                 self._send_json(HTTPStatus.OK, result.to_dict())

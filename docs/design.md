@@ -215,4 +215,4 @@ PYTHONPATH=backend python3 -m pytest backend/tests -q
 PYTHONPATH=backend python3 scripts/run_benchmark.py --markdown-out docs/benchmark.md
 ```
 
-共 34 个用例，分布在 11 个文件中，覆盖主流程、声明式阶段与 `AgentRegistry`、审批恢复、超时、测试/静态回归双回滚、SQLite 持久化与事件回放、多文件并行检查、经验记录、交付清单、配置、网页接口、CLI 模型和自定义 Agent；另附 10 个端到端离线评测场景（见 [`docs/benchmark.md`](benchmark.md)）。
+共 63 个用例，分布在 12 个文件中，覆盖主流程、声明式阶段与 `AgentRegistry`、并行门禁与条件分支、第二业务领域复用、14 条统一规则矩阵、审批恢复、超时、测试/静态回归双回滚、SQLite 持久化与 Web/CLI 事件回放、多文件并行检查、经验记录、交付清单、配置、CLI 模型和自定义 Agent；另附 10 个端到端离线评测场景（见 [`docs/benchmark.md`](benchmark.md)）与双领域扩展说明（见 [`docs/architecture-and-extensibility.md`](architecture-and-extensibility.md)）。
