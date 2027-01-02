@@ -90,7 +90,7 @@ PYTHONPATH=backend python3 -m pytest backend/tests -v
 - [声明式编排、双领域复用与 API 说明](docs/architecture-and-extensibility.md)
 - [基准评测报告](docs/benchmark.md)
 - [开发记录与实测复盘](docs/eval-notes.md)
-- [网页工作台实操演示录屏（21 秒）](demo-video.mp4)
+- [CLI + 网页工作台全功能实操演示录屏（38 秒）](demo-video.mp4)
 
 ## 自定义工作流节点
 
